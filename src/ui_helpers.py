@@ -255,6 +255,9 @@ def inject_executive_css() -> None:
     )
 
 
+_ALLOWED_DELTA_TYPES = {"positive", "negative", "warning", "neutral"}
+
+
 def render_kpi_card(
     label: str,
     value: str,
@@ -264,10 +267,11 @@ def render_kpi_card(
     """Render a high-contrast light executive KPI card using custom HTML/CSS."""
     safe_label = html.escape(str(label)).replace("$", "&#36;")
     safe_value = html.escape(str(value)).replace("$", "&#36;")
+    safe_delta_type = delta_type if delta_type in _ALLOWED_DELTA_TYPES else "neutral"
     delta_html = ""
     if delta_text:
         safe_delta = html.escape(str(delta_text)).replace("$", "&#36;")
-        delta_html = f'<div class="exec-kpi-delta exec-delta-{delta_type}">{safe_delta}</div>'
+        delta_html = f'<div class="exec-kpi-delta exec-delta-{safe_delta_type}">{safe_delta}</div>'
     st.markdown(
         f"""
         <div class="exec-kpi-card">

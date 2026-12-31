@@ -26,14 +26,23 @@ def _to_utc_ns(values: Any) -> pd.Series:
 class SensorFaultEngine:
     """Diagnoses sensor health states mapped to ``SensorStatus``."""
 
-    def __init__(self, config_path: dict[str, Any] | str | Path = "config.yaml") -> None:
+    def __init__(
+        self,
+        config_path: dict[str, Any] | str | Path = "config.yaml",
+        causal_flatline: bool = True,
+    ) -> None:
         """Initialize the fault diagnosis engine from configuration.
 
         Args:
             config_path: Path to YAML config or pre-loaded config dictionary.
+            causal_flatline: When True (default), detect flatlines strictly causally
+                using consecutive run length up to timestamp ``t`` (zero future leakage).
+                When False, retroactively flag all hours belonging to a flatline run
+                for offline historical auditing.
         """
         self.config_path = config_path if isinstance(config_path, (str, Path)) else None
         self.config = _resolve_config(config_path)
+        self.causal_flatline = bool(causal_flatline)
 
     def _build_distance_matrix(self, meta_df: pd.DataFrame) -> dict[tuple[int, int], float]:
         """Compute pairwise Haversine distances in km across unique sensor_ids."""
@@ -65,13 +74,19 @@ class SensorFaultEngine:
         diagnosed = self.diagnose_dataframe(df)
         return diagnosed["sensor_status"].map(SensorStatus)
 
-    def diagnose_dataframe(self, df: pd.DataFrame) -> pd.DataFrame:
+    def diagnose_dataframe(
+        self,
+        df: pd.DataFrame,
+        causal_flatline: bool | None = None,
+    ) -> pd.DataFrame:
         """Run 5-state fault diagnosis across all sensors in a multi-station DataFrame.
 
         Priority order:
-            1. ``OFFLINE``: missing ``pm25_raw`` or ``is_pm25_out_of_range``.
+            1. ``OFFLINE``: missing ``pm25_raw`` or out of physical range ``[min_valid, max_valid]``.
             2. ``FAULT_FLATLINE``: constant reading over ``flatline_min_hours`` consecutive
-               hours on a continuous 1-hour grid; flags ALL hours belonging to each run.
+               hours on a continuous 1-hour grid. When ``causal_flatline=True`` (default),
+               flags only hours where consecutive count up to ``t`` is ``>= flatline_min_hours``
+               (zero future leakage). When ``False``, retroactively flags all hours in each run.
             3. ``FAULT_SPIKE``: sudden upward jump or extreme concentration that diverges
                sharply from concurrent active neighbors (or ``cams_pm2_5`` fallback).
             4. ``SUSPECT_DRIFT``: sustained 14-day causal rolling median bias vs concurrent
@@ -91,6 +106,7 @@ class SensorFaultEngine:
 
         Args:
             df: Multi-sensor Silver DataFrame.
+            causal_flatline: Optional override for ``self.causal_flatline``.
 
         Returns:
             Copy of ``df`` annotated with ``sensor_status``, ``is_clean_for_training``,
@@ -103,6 +119,8 @@ class SensorFaultEngine:
             out["is_valid_hardware"] = pd.Series(dtype="bool")
             out["fault_reason"] = pd.Series(dtype="object")
             return out
+
+        use_causal = self.causal_flatline if causal_flatline is None else bool(causal_flatline)
 
         qc_cfg = self.config["quality_control"]
         fd_cfg = self.config["fault_diagnosis"]
@@ -128,16 +146,17 @@ class SensorFaultEngine:
             work["cohort"] = "default"
         if "station_type" not in work.columns:
             work["station_type"] = "LOW_COST"
-        if "is_pm25_out_of_range" not in work.columns:
-            work["is_pm25_out_of_range"] = (
-                work["pm25_raw"].notna()
-                & ((work["pm25_raw"] < min_valid_pm25) | (work["pm25_raw"] > max_valid_pm25))
-            )
+
+        # Always recompute out-of-range flag directly from pm25_raw to prevent stale flags
+        work["is_pm25_out_of_range"] = (
+            work["pm25_raw"].notna()
+            & ((work["pm25_raw"] < min_valid_pm25) | (work["pm25_raw"] > max_valid_pm25))
+        ).astype("bool")
 
         work = work.sort_values(["cohort", "sensor_id", "timestamp_utc"]).reset_index(drop=True)
 
-        # Stage 1 & 2 (per-sensor on continuous 1h grid): OFFLINE and full-run FAULT_FLATLINE
-        is_offline = work["pm25_raw"].isna() | work["is_pm25_out_of_range"].astype(bool)
+        # Stage 1 & 2 (per-sensor on continuous 1h grid): OFFLINE and FAULT_FLATLINE
+        is_offline = work["pm25_raw"].isna() | work["is_pm25_out_of_range"]
         is_flatline = np.zeros(len(work), dtype=bool)
         is_jump_or_extreme = np.zeros(len(work), dtype=bool)
 
@@ -149,11 +168,14 @@ class SensorFaultEngine:
             valid_vals = grp["pm25_raw"].where(~is_offline.loc[idx])
             s_pm = pd.Series(valid_vals.to_numpy(), index=ts).reindex(grid)
 
-            # Flag ALL hours inside any constant run >= flatline_min_hours on the 1h grid
             is_new_run = s_pm.isna() | s_pm.shift(1).isna() | (s_pm.diff().abs() > flatline_eps)
             run_id = is_new_run.cumsum()
-            run_len = s_pm.groupby(run_id).transform("size")
-            flat_grid = s_pm.notna() & (run_len >= flatline_min_hours)
+            if use_causal:
+                consec_len = s_pm.groupby(run_id).cumcount() + 1
+                flat_grid = s_pm.notna() & (consec_len >= flatline_min_hours)
+            else:
+                run_len = s_pm.groupby(run_id).transform("size")
+                flat_grid = s_pm.notna() & (run_len >= flatline_min_hours)
             is_flatline[idx] = flat_grid.reindex(ts).fillna(False).to_numpy()
 
             prev_1h = s_pm.shift(1)
@@ -406,18 +428,55 @@ class SensorFaultEngine:
         return pd.DataFrame(rows)
 
 
-def run_fault_diagnosis_pipeline(config_path: str | Path = "config.yaml") -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Load Silver Parquet, execute SensorFaultEngine, and save diagnosed Silver + audit CSV."""
+def run_fault_diagnosis_pipeline(
+    config_path: str | Path = "config.yaml",
+    allow_diagnosed_fallback: bool = True,
+    causal_flatline: bool = True,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Load Silver Parquet, execute SensorFaultEngine, and save diagnosed Silver + audit CSV.
+
+    When running offline without ``hanoi_hourly_silver.parquet`` (git-ignored raw Silver),
+    if ``allow_diagnosed_fallback=True`` and ``diagnosed_silver_parquet`` exists, reconstructs
+    the base raw Silver columns, validates them via ``validate_silver_dataframe``, and runs
+    diagnosis cleanly without overwriting the source until validation passes.
+    """
+    from src.schemas import validate_silver_dataframe
+
     config = load_config(config_path)
     paths_cfg = config["paths"]
+    silver_path = Path(paths_cfg["silver_hourly_parquet"])
+    diag_path = Path(paths_cfg["diagnosed_silver_parquet"])
+    summary_path = Path(paths_cfg["fault_audit_summary_csv"])
 
-    silver_df = pd.read_parquet(paths_cfg["silver_hourly_parquet"])
-    engine = SensorFaultEngine(config)
+    if silver_path.is_file():
+        silver_df = pd.read_parquet(silver_path)
+    elif allow_diagnosed_fallback and diag_path.is_file():
+        existing_diag = pd.read_parquet(diag_path)
+        diag_added_cols = {
+            "sensor_status",
+            "is_clean_for_training",
+            "is_valid_hardware",
+            "fault_reason",
+        }
+        base_cols = [c for c in existing_diag.columns if c not in diag_added_cols]
+        silver_df = existing_diag.loc[:, base_cols].copy()
+        if "station_name" in silver_df.columns:
+            silver_df["station_name"] = silver_df["station_name"].astype(str).str.strip()
+        validate_silver_dataframe(silver_df, config=config)
+    else:
+        raise FileNotFoundError(
+            f"Silver dataset not found at '{silver_path}' (and no fallback at '{diag_path}'). "
+            "Run `python -m src.ingest --step silver` with OPENAQ_API_KEY configured to rebuild raw Silver."
+        )
+
+    if "station_name" in silver_df.columns:
+        silver_df = silver_df.copy()
+        silver_df["station_name"] = silver_df["station_name"].astype(str).str.strip()
+
+    engine = SensorFaultEngine(config, causal_flatline=causal_flatline)
     diagnosed_df = engine.diagnose_dataframe(silver_df)
     summary_df = engine.compute_fault_audit_summary(diagnosed_df)
 
-    diag_path = Path(paths_cfg["diagnosed_silver_parquet"])
-    summary_path = Path(paths_cfg["fault_audit_summary_csv"])
     diag_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.parent.mkdir(parents=True, exist_ok=True)
 

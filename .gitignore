@@ -9,6 +9,10 @@ __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.agent_state.md
+.agent_tmp/
 *.log
 *.tmp
 *.bak

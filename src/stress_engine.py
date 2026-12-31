@@ -147,6 +147,7 @@ def inject_controlled_fault(
     magnitude: float | None = None,
     config: dict[str, Any] | str | Path = "config.yaml",
     target_sensor_id: int | None = None,
+    causal_flatline: bool = True,
 ) -> dict[str, Any]:
     """Inject a controlled fault purely in-memory on a copy (``is_simulated_fault=True``) and audit detection."""
     if duration_hours < 1:
@@ -193,7 +194,7 @@ def inject_controlled_fault(
         (sim_df["pm25_raw"] < min_pm) | (sim_df["pm25_raw"] > max_pm)
     )
 
-    diagnosed = SensorFaultEngine(cfg).diagnose_dataframe(sim_df)
+    diagnosed = SensorFaultEngine(cfg, causal_flatline=causal_flatline).diagnose_dataframe(sim_df)
     expected_map = {
         "FLATLINE": SensorStatus.FAULT_FLATLINE.value,
         "SPIKE": SensorStatus.FAULT_SPIKE.value,
@@ -285,7 +286,8 @@ def simulate_station_blackout(
         active_sensor_ids=remaining_ids,
         mode="revival",
     )
-    assert isinstance(revival_ranked, pd.DataFrame)
+    if not isinstance(revival_ranked, pd.DataFrame):
+        raise TypeError("Expected DataFrame from rank_optimal_station_locations in revival mode.")
     match = revival_ranked.loc[revival_ranked["candidate_id"].astype(int) == target_sid]
     greedy_rank = int(match["rank"].iloc[0]) if not match.empty else None
 

@@ -439,11 +439,19 @@ def test_sensor_fault_engine_five_states_and_citywide_episode() -> None:
     assert _status_at(3, 10) == SensorStatus.OFFLINE.value
     assert _status_at(3, 11) == SensorStatus.OFFLINE.value
 
-    # FAULT_FLATLINE check: ALL 6 hours in the constant run (20..25) must be flagged
+    # FAULT_FLATLINE check (default causal_flatline=True):
+    # Hours 20..24 have consecutive run length 1..5 (< 6); hour 25 hits 6 -> FAULT_FLATLINE
     assert _status_at(3, 19) == SensorStatus.HEALTHY.value
-    for h_idx in range(20, 26):
-        assert _status_at(3, h_idx) == SensorStatus.FAULT_FLATLINE.value
+    for h_idx in range(20, 25):
+        assert _status_at(3, h_idx) == SensorStatus.HEALTHY.value
+    assert _status_at(3, 25) == SensorStatus.FAULT_FLATLINE.value
     assert _status_at(3, 26) == SensorStatus.HEALTHY.value
+
+    # Explicit retrospective mode (causal_flatline=False) flags ALL 6 hours (20..25)
+    retro = SensorFaultEngine("config.yaml", causal_flatline=False).diagnose_dataframe(df)
+    for h_idx in range(20, 26):
+        row_r = retro[(retro["sensor_id"] == 3) & (retro["timestamp_utc"] == ts_grid[h_idx])]
+        assert str(row_r["sensor_status"].iloc[0]) == SensorStatus.FAULT_FLATLINE.value
 
     # FAULT_SPIKE check (isolated single-sensor spike at hour 50)
     assert _status_at(3, 50) == SensorStatus.FAULT_SPIKE.value
@@ -485,6 +493,25 @@ def test_perturbation_anti_leakage_end_to_end() -> None:
 
     cutoff = sorted(raw_df["timestamp_utc"].unique())[100]
     assert validate_no_future_leakage(raw_df, _pipeline_fn, cutoff_timestamp=cutoff) is True
+
+    # Mid-flatline cutoff (inside hours 20..25 run) must also have zero future leakage
+    cutoff_mid_flatline = sorted(raw_df["timestamp_utc"].unique())[22]
+    assert validate_no_future_leakage(raw_df, _pipeline_fn, cutoff_timestamp=cutoff_mid_flatline) is True
+
+
+def test_fault_engine_recomputes_stale_out_of_range_flag() -> None:
+    """Verify stale is_pm25_out_of_range=False cannot bypass physical range [0, 1000] check."""
+    df = _build_multi_station_fixture(hours=12)
+    single = df[df["sensor_id"] == 1].copy()
+    single["is_pm25_out_of_range"] = False
+    single.iloc[3, single.columns.get_loc("pm25_raw")] = 5000.0
+    single.iloc[4, single.columns.get_loc("pm25_raw")] = -10.0
+
+    diagnosed = SensorFaultEngine("config.yaml").diagnose_dataframe(single)
+    assert diagnosed.iloc[3]["sensor_status"] == SensorStatus.OFFLINE.value
+    assert bool(diagnosed.iloc[3]["is_pm25_out_of_range"]) is True
+    assert diagnosed.iloc[4]["sensor_status"] == SensorStatus.OFFLINE.value
+    assert bool(diagnosed.iloc[4]["is_pm25_out_of_range"]) is True
 
 
 def test_hourly_grid_lag_integrity_with_10h_gap() -> None:
@@ -973,8 +1000,23 @@ def test_inject_controlled_fault_detects_all_three_modes_without_mutating_source
     )
     assert res_flat["detected"] is True
     assert res_flat["status"] == "PASS"
-    assert res_flat["detected_hours_count"] == 8
+    # Strictly causal: flatline_min_hours=6 -> triggers at offsets 5, 6, 7 (3 hours)
+    assert res_flat["detected_hours_count"] == 3
+    assert res_flat["first_detected_offset_hours"] == 5
     assert res_flat["simulated_df"]["is_simulated_fault"].sum() == 8
+
+    # Retrospective audit mode flags all 8 hours starting at offset 0
+    res_flat_retro = inject_controlled_fault(
+        clean_df,
+        fault_type="FLATLINE",
+        start_idx=20,
+        duration_hours=8,
+        magnitude=42.0,
+        target_sensor_id=3,
+        causal_flatline=False,
+    )
+    assert res_flat_retro["detected_hours_count"] == 8
+    assert res_flat_retro["first_detected_offset_hours"] == 0
 
     res_spike = inject_controlled_fault(
         clean_df, fault_type="SPIKE", start_idx=50, duration_hours=1, magnitude=400.0, target_sensor_id=3
@@ -1065,6 +1107,10 @@ def test_streamlit_app_renders_all_five_screens_and_interactions() -> None:
 
     at.button(key="btn_random_window").click().run()
     assert not at.exception, f"AppTest raised exception on btn_random_window: {at.exception}"
+
+    # Simulate user mid-selection in range picker (1-tuple date_input)
+    at.date_input(key="lab_date_picker").set_value((pd.Timestamp("2026-02-15").date(),)).run()
+    assert not at.exception, f"AppTest crashed on 1-tuple lab_date_picker: {at.exception}"
 
     mode_buttons = [
         ("Tiêm Lỗi Cảm biến", ("btn_fault_inj",)),

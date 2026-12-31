@@ -340,13 +340,13 @@ def run_gold_feature_pipeline(config_path: str | Path = "config.yaml") -> pd.Dat
 
 if __name__ == "__main__":
     cfg = load_config("config.yaml")
-    diagnosed_df, summary_df = run_fault_diagnosis_pipeline("config.yaml")
-    gold_df = build_physical_features(diagnosed_df, config=cfg, save_parquet=True)
+    diag_path = Path(cfg["paths"]["diagnosed_silver_parquet"])
+    if not diag_path.is_file():
+        run_fault_diagnosis_pipeline("config.yaml")
+    diagnosed_df = pd.read_parquet(diag_path)
+    gold_df = run_gold_feature_pipeline("config.yaml")
 
-    print("=== [1] FAULT AUDIT SUMMARY ===")
-    print(summary_df.to_string(index=False))
-
-    print("\n=== [2] GOLD FEATURES SUMMARY ===")
+    print("=== [1] GOLD FEATURES SUMMARY ===")
     print(f"Gold table shape: {gold_df.shape}")
     diagnosed_cols = set(diagnosed_df.columns)
     new_feature_cols = [c for c in gold_df.columns if c not in diagnosed_cols]

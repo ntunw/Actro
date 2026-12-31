@@ -2,15 +2,15 @@
 
 import json
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, overload
 
-import joblib
 import numpy as np
 import pandas as pd
 
 from src import load_config
 from src.calibration import ConformalQuantileCalibrator
 from src.ingest import haversine_km
+from src.utils import load_verified_joblib
 
 
 def _resolve_config(config: dict[str, Any] | str | Path) -> dict[str, Any]:
@@ -465,6 +465,54 @@ def _greedy_select_candidates(
     return pd.DataFrame(selected_rows)
 
 
+@overload
+def rank_optimal_station_locations(
+    stations_df: pd.DataFrame | None = None,
+    candidate_grid_df: None = None,
+    config_path: dict[str, Any] | str | Path = "config.yaml",
+    *,
+    gold_df: pd.DataFrame | None = None,
+    track_b_model: ConformalQuantileCalibrator | None = None,
+    uncertainty_weight: float | None = None,
+    population_weight: float | None = None,
+    top_k: int | None = None,
+    active_sensor_ids: list[int] | None = None,
+    mode: Literal["revival", "expansion"],
+) -> pd.DataFrame: ...
+
+
+@overload
+def rank_optimal_station_locations(
+    stations_df: pd.DataFrame | None = None,
+    candidate_grid_df: None = None,
+    config_path: dict[str, Any] | str | Path = "config.yaml",
+    *,
+    gold_df: pd.DataFrame | None = None,
+    track_b_model: ConformalQuantileCalibrator | None = None,
+    uncertainty_weight: float | None = None,
+    population_weight: float | None = None,
+    top_k: int | None = None,
+    active_sensor_ids: list[int] | None = None,
+    mode: Literal["both"] = "both",
+) -> dict[str, pd.DataFrame]: ...
+
+
+@overload
+def rank_optimal_station_locations(
+    stations_df: pd.DataFrame | None = None,
+    candidate_grid_df: pd.DataFrame = ...,
+    config_path: dict[str, Any] | str | Path = "config.yaml",
+    *,
+    gold_df: pd.DataFrame | None = None,
+    track_b_model: ConformalQuantileCalibrator | None = None,
+    uncertainty_weight: float | None = None,
+    population_weight: float | None = None,
+    top_k: int | None = None,
+    active_sensor_ids: list[int] | None = None,
+    mode: Literal["revival", "expansion", "both"] = "both",
+) -> pd.DataFrame: ...
+
+
 def rank_optimal_station_locations(
     stations_df: pd.DataFrame | None = None,
     candidate_grid_df: pd.DataFrame | None = None,
@@ -493,7 +541,7 @@ def rank_optimal_station_locations(
     if gold_df is None:
         gold_df = pd.read_parquet(paths_cfg["features_gold_parquet"])
     if track_b_model is None:
-        track_b_model = joblib.load(paths_cfg["track_b_model_joblib"])
+        track_b_model = load_verified_joblib(paths_cfg["track_b_model_joblib"])
 
     w_u = (
         float(uncertainty_weight)
@@ -800,7 +848,7 @@ def run_decision_engine_pipeline(config_path: str | Path = "config.yaml") -> dic
 
     gold_df = pd.read_parquet(paths_cfg["features_gold_parquet"])
     stations_df = pd.read_parquet(paths_cfg["stations_audit_parquet"])
-    track_b_model = joblib.load(paths_cfg["track_b_model_joblib"])
+    track_b_model = load_verified_joblib(paths_cfg["track_b_model_joblib"])
 
     placement_plans = rank_optimal_station_locations(
         stations_df=stations_df,
@@ -810,7 +858,8 @@ def run_decision_engine_pipeline(config_path: str | Path = "config.yaml") -> dic
         track_b_model=track_b_model,
         mode="both",
     )
-    assert isinstance(placement_plans, dict)
+    if not isinstance(placement_plans, dict):
+        raise TypeError("Expected dict of placement DataFrames when mode='both'.")
 
     placement_payload = {
         "active_reference_sensor_ids": cfg["decision_engine"]["placement"]["active_reference_sensor_ids"],

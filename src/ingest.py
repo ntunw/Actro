@@ -231,7 +231,16 @@ def _compute_overlap_days(
     last_b: pd.Timestamp | None,
 ) -> float:
     """Compute estimated temporal overlap in days between two UTC intervals."""
-    if pd.isna(first_a) or pd.isna(last_a) or pd.isna(first_b) or pd.isna(last_b):
+    if (
+        first_a is None
+        or last_a is None
+        or first_b is None
+        or last_b is None
+        or pd.isna(first_a)
+        or pd.isna(last_a)
+        or pd.isna(first_b)
+        or pd.isna(last_b)
+    ):
         return 0.0
     overlap_start = max(first_a, first_b)
     overlap_end = min(last_a, last_b)
@@ -293,7 +302,8 @@ def summarize_station_overlap(
             ):
                 best_candidate = (dist_km, overlap, ref_row)
 
-        assert best_candidate is not None
+        if best_candidate is None:
+            raise RuntimeError("No reference station candidate found despite non-empty ref_df.")
         best_dist, best_overlap, best_ref = best_candidate
         record["nearest_ref_id"] = int(best_ref["location_id"])
         record["nearest_ref_name"] = str(best_ref["name"])

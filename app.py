@@ -1,17 +1,17 @@
 """Air Sensor Control System — Light Executive SaaS Dashboard."""
 
+import html
 import json
-import random
+import secrets
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-import joblib
-import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
 from src import load_config
+from src.utils import load_verified_joblib
 from src.calibration import check_retrain_required
 from src.decision_engine import compute_network_roi, rank_optimal_station_locations
 from src.schemas import SensorStatus
@@ -75,8 +75,8 @@ def load_cached_models(config_path: str = "config.yaml") -> dict[str, Any]:
     cfg = load_config(config_path)
     paths_cfg = cfg["paths"]
     return {
-        "track_a": joblib.load(paths_cfg["track_a_model_joblib"]),
-        "track_b": joblib.load(paths_cfg["track_b_model_joblib"]),
+        "track_a": load_verified_joblib(paths_cfg["track_a_model_joblib"]),
+        "track_b": load_verified_joblib(paths_cfg["track_b_model_joblib"]),
     }
 
 
@@ -126,7 +126,10 @@ def load_cached_artifacts(config_path: str = "config.yaml") -> dict[str, Any]:
 
 @st.cache_data(show_spinner=False)
 def cached_rank_placement(
-    mode_key: str, w_u: float, w_p: float, config_path: str = "config.yaml"
+    mode_key: Literal["revival", "expansion"],
+    w_u: float,
+    w_p: float,
+    config_path: str = "config.yaml",
 ) -> pd.DataFrame:
     """Cache greedy station placement rankings; return precomputed JSON immediately at default weights."""
     artifacts = load_cached_artifacts(config_path)
@@ -149,7 +152,8 @@ def cached_rank_placement(
         population_weight=w_p,
         mode=mode_key,
     )
-    assert isinstance(ranked_df, pd.DataFrame)
+    if not isinstance(ranked_df, pd.DataFrame):
+        raise TypeError(f"Expected DataFrame from rank_optimal_station_locations for mode={mode_key!r}.")
     return ranked_df
 
 
@@ -285,7 +289,7 @@ def _render_screen_overview(artifacts: dict[str, Any]) -> None:
                 marker=dict(size=9, color=COLOR_SLATE_MUTED, opacity=0.7),
                 name="Trạm lịch sử / Tạm ngừng",
                 text=[
-                    f"<b>{r['name']}</b><br>Loại: {r['type_vi']}<br>Sức khỏe: {float(r['health_score']) if pd.notna(r['health_score']) else 0.0:.1f}/100"
+                    f"<b>{html.escape(str(r['name']))}</b><br>Loại: {html.escape(str(r['type_vi']))}<br>Sức khỏe: {float(r['health_score']) if pd.notna(r['health_score']) else 0.0:.1f}/100"
                     for _, r in hist_sub.iterrows()
                 ],
                 hoverinfo="text",
@@ -309,7 +313,7 @@ def _render_screen_overview(artifacts: dict[str, Any]) -> None:
                 ),
                 name="Cụm hoạt động 2025–2026",
                 text=[
-                    f"<b>{r['name']}</b><br>Loại: {r['type_vi']}<br>Sức khỏe: {float(r['health_score']) if pd.notna(r['health_score']) else 0.0:.1f}/100"
+                    f"<b>{html.escape(str(r['name']))}</b><br>Loại: {html.escape(str(r['type_vi']))}<br>Sức khỏe: {float(r['health_score']) if pd.notna(r['health_score']) else 0.0:.1f}/100"
                     for _, r in act_sub.iterrows()
                 ],
                 hoverinfo="text",
@@ -430,7 +434,7 @@ def _render_screen_calibration(artifacts: dict[str, Any], models: dict[str, Any]
             max_value=max_date,
         )
         if isinstance(picked, tuple) and len(picked) == 2:
-            start_d, end_d = picked[0], picked[1]
+            start_d, end_d = (picked[0], picked[1]) if picked[0] <= picked[1] else (picked[1], picked[0])
         else:
             start_d, end_d = min_date, max_date
         source_preds = preds_a
@@ -857,7 +861,9 @@ def _render_screen_decision(artifacts: dict[str, Any]) -> None:
                 unsafe_allow_html=True,
             )
 
-        mode_key = "expansion" if "Mở rộng" in mode_choice else "revival"
+        mode_key: Literal["revival", "expansion"] = (
+            "expansion" if "Mở rộng" in mode_choice else "revival"
+        )
         ranked_df = cached_rank_placement(mode_key=mode_key, w_u=float(w_u), w_p=float(w_p))
 
         active_ids = [int(s) for s in cfg["decision_engine"]["placement"]["active_reference_sensor_ids"]]
@@ -871,7 +877,10 @@ def _render_screen_decision(artifacts: dict[str, Any]) -> None:
                 mode="markers",
                 marker=dict(size=13, color=COLOR_REF),
                 name="Trạm chuẩn đang chạy (4 trạm)",
-                text=[f"<b>{r['name']}</b><br>Trạm chuẩn neo hiện hữu" for _, r in active_map.iterrows()],
+                text=[
+                    f"<b>{html.escape(str(r['name']))}</b><br>Trạm chuẩn neo hiện hữu"
+                    for _, r in active_map.iterrows()
+                ],
                 hoverinfo="text",
             )
         )
@@ -886,7 +895,7 @@ def _render_screen_decision(artifacts: dict[str, Any]) -> None:
                 textfont=dict(color=COLOR_REF, size=12, family="sans-serif"),
                 name="Top 5 Vị trí Đề xuất",
                 hovertext=[
-                    f"<b>Hạng #{int(r['rank'])}: {r['name']}</b><br>Độ bất định TB: {float(r['mean_uncertainty_width']):.1f} µg/m³<br>Cách trạm chuẩn: {float(r['nearest_active_km']):.1f} km<br>Điểm ưu tiên: {float(r['priority_score']):.2f}"
+                    f"<b>Hạng #{int(r['rank'])}: {html.escape(str(r['name']))}</b><br>Độ bất định TB: {float(r['mean_uncertainty_width']):.1f} µg/m³<br>Cách trạm chuẩn: {float(r['nearest_active_km']):.1f} km<br>Điểm ưu tiên: {float(r['priority_score']):.2f}"
                     for _, r in ranked_df.iterrows()
                 ],
                 hoverinfo="text",
@@ -1060,21 +1069,23 @@ def _render_stress_random_benchmark(artifacts: dict[str, Any]) -> None:
     wf_preds = preds_a.loc[preds_a["split_type"] == "walk_forward"].sort_values("timestamp_utc")
     min_d = wf_preds["timestamp_utc"].min().date()
     max_d = wf_preds["timestamp_utc"].max().date()
-    max_start_d = (pd.Timestamp(max_d) - pd.Timedelta(days=14)).date()
+    max_start_d = max(min_d, (pd.Timestamp(max_d) - pd.Timedelta(days=14)).date())
 
+    default_start = max(min_d, min(max_d, pd.Timestamp("2026-02-15").date()))
+    default_end = min(max_d, max(default_start, pd.Timestamp("2026-03-01").date()))
+    if "lab_last_valid_dates" not in st.session_state:
+        st.session_state["lab_last_valid_dates"] = (default_start, default_end)
     if "lab_date_picker" not in st.session_state:
-        st.session_state["lab_date_picker"] = (
-            pd.Timestamp("2026-02-15").date(),
-            pd.Timestamp("2026-03-01").date(),
-        )
+        st.session_state["lab_date_picker"] = (default_start, default_end)
 
     b_col1, b_col2 = st.columns([1.0, 1.8])
     if b_col1.button("Chọn ngẫu nhiên 14 ngày", key="btn_random_window", width="stretch"):
-        span_days = max(1, (max_start_d - min_d).days)
-        rand_offset = random.randint(0, span_days)
+        span_days = max(0, (max_start_d - min_d).days)
+        rand_offset = secrets.randbelow(span_days + 1)
         r_start = (pd.Timestamp(min_d) + pd.Timedelta(days=rand_offset)).date()
-        r_end = (pd.Timestamp(r_start) + pd.Timedelta(days=14)).date()
+        r_end = min(max_d, (pd.Timestamp(r_start) + pd.Timedelta(days=14)).date())
         st.session_state["lab_date_picker"] = (r_start, r_end)
+        st.session_state["lab_last_valid_dates"] = (r_start, r_end)
 
     picked_lab = b_col2.date_input(
         "Khoảng ngày kiểm định thực tế:",
@@ -1083,9 +1094,14 @@ def _render_stress_random_benchmark(artifacts: dict[str, Any]) -> None:
         key="lab_date_picker",
     )
     if isinstance(picked_lab, tuple) and len(picked_lab) == 2:
-        lab_start, lab_end = picked_lab[0], picked_lab[1]
+        lab_start, lab_end = (
+            (picked_lab[0], picked_lab[1])
+            if picked_lab[0] <= picked_lab[1]
+            else (picked_lab[1], picked_lab[0])
+        )
+        st.session_state["lab_last_valid_dates"] = (lab_start, lab_end)
     else:
-        lab_start, lab_end = st.session_state["lab_date_picker"]
+        lab_start, lab_end = st.session_state["lab_last_valid_dates"]
 
     lab_win = evaluate_track_a_window(
         wf_preds,
@@ -1203,7 +1219,7 @@ def _render_stress_fault_injection(artifacts: dict[str, Any]) -> None:
     cfg = artifacts["config"]
     gold_df = artifacts["gold_df"]
 
-    fault_label_map = {
+    fault_label_map: dict[str, Literal["FLATLINE", "SPIKE", "DRIFT"]] = {
         "Đứng hình / Kẹt giá trị (Flatline)": "FLATLINE",
         "Nhảy vọt bất thường (Spike)": "SPIKE",
         "Trôi nền kéo dài (Drift)": "DRIFT",
@@ -1341,7 +1357,7 @@ def _render_stress_api_latency(artifacts: dict[str, Any], models: dict[str, Any]
     col_deg, col_lat = st.columns(2)
     with col_deg:
         st.markdown("##### 1. Kiểm thử Đứt API Thời tiết / Vệ tinh")
-        outage_map = {
+        outage_map: dict[str, Literal["weather_outage", "cams_outage", "both_outage"]] = {
             "Mất API Thời tiết (Open-Meteo)": "weather_outage",
             "Mất API Vệ tinh (CAMS)": "cams_outage",
             "Mất đồng thời cả 2 API": "both_outage",
