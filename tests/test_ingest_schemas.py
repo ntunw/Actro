@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any, cast
 
 import pandas as pd
 import pytest
@@ -15,6 +16,7 @@ from src.decision_engine import compute_adaptive_duty_cycle, rank_optimal_statio
 from src.fault_diagnosis import SensorFaultEngine
 from src.features import build_physical_features, validate_no_future_leakage
 from src.ingest import (
+    _extract_utc_timestamp,
     _parse_rate_limit_wait,
     _request_with_backoff,
     assemble_silver_dataframe,
@@ -77,8 +79,8 @@ def test_station_meta_validation_success() -> None:
         is_mobile=False,
         lat=21.0285,
         lon=105.8542,
-        first_utc="2023-01-01T00:00:00Z",
-        last_utc="2024-01-01T00:00:00Z",
+        first_utc=datetime(2023, 1, 1, tzinfo=UTC),
+        last_utc=datetime(2024, 1, 1, tzinfo=UTC),
     )
     assert ref_station.station_type == "REFERENCE"
     assert ref_station.name == "Hanoi Reference Monitor"
@@ -96,6 +98,13 @@ def test_station_meta_validation_success() -> None:
     assert low_cost_station.station_type == "LOW_COST"
     assert low_cost_station.first_utc is None
     assert low_cost_station.last_utc is None
+
+
+def test_extract_utc_timestamp_returns_datetime() -> None:
+    """Verify OpenAQ UTC strings are parsed into timezone-aware datetimes."""
+    timestamp = _extract_utc_timestamp({"utc": "2023-01-01T00:00:00Z"})
+
+    assert timestamp == datetime(2023, 1, 1, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(
@@ -259,7 +268,7 @@ def test_silver_utc_timezone_contract() -> None:
     non_utc_dt = datetime(2026, 2, 1, 12, 0, tzinfo=bangkok_tz)
     utc_dt = datetime(2026, 2, 1, 12, 0, tzinfo=UTC)
 
-    base_kwargs = {
+    base_kwargs: dict[str, Any] = {
         "sensor_id": 14581375,
         "location_id": 6123215,
         "station_name": " Dragon ",
@@ -388,7 +397,15 @@ def test_haversine_antipodal_and_backoff_retry_and_epoch_cap(monkeypatch: pytest
             return _DummyResp(200)
 
     sess = _DummySession()
-    resp = _request_with_backoff(sess, "https://example.com", {}, None, timeout=5, max_retries=2, backoff_base=1.0)
+    resp = _request_with_backoff(
+        cast(req.Session, sess),
+        "https://example.com",
+        {},
+        None,
+        timeout=5,
+        max_retries=2,
+        backoff_base=1.0,
+    )
     assert resp.status_code == 200
     assert sess.calls == 2
     assert len(sleeps) == 1

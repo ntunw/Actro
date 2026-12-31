@@ -411,7 +411,11 @@ class ConformalQuantileCalibrator:
 
         prep = self._prepare_input_df(df)
         X = prep[self.feature_cols]
-        anchor = prep[self.anchor_col].to_numpy(dtype="float64") if self.anchor_col is not None else 0.0
+        anchor = (
+            prep[self.anchor_col].to_numpy(dtype="float64")
+            if self.anchor_col is not None
+            else np.zeros(len(prep), dtype="float64")
+        )
         q_low, q_mid, q_high = self.quantiles[0], self.quantiles[1], self.quantiles[-1]
 
         raw_lo = anchor + self.models[q_low].predict(X) - self.q_hat
@@ -450,7 +454,7 @@ class ConformalQuantileCalibrator:
         q_mid = self.quantiles[1]
         model_mid = self.models[q_mid]
         X = prep[self.feature_cols]
-        contrib = model_mid.predict(X, pred_contrib=True)
+        contrib = np.asarray(model_mid.predict(X, pred_contrib=True), dtype="float64")
 
         shap_cols = [*self.feature_cols, "base_value"]
         shap_df = pd.DataFrame(contrib, columns=shap_cols, index=df.index)

@@ -6,7 +6,7 @@ import os
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pandas as pd
 import requests
@@ -23,12 +23,12 @@ __all__ = ["haversine_km"]
 _to_utc_ns = to_utc_ns
 
 
-def _extract_utc_timestamp(dt_obj: dict[str, Any] | None) -> str | None:
-    """Extract UTC timestamp string from an OpenAQ v3 DatetimeObject."""
+def _extract_utc_timestamp(dt_obj: dict[str, Any] | None) -> datetime | None:
+    """Extract a UTC timestamp from an OpenAQ v3 DatetimeObject."""
     if not isinstance(dt_obj, dict):
         return None
     utc_value = dt_obj.get("utc")
-    return str(utc_value) if utc_value is not None else None
+    return datetime.fromisoformat(str(utc_value).replace("Z", "+00:00")) if utc_value is not None else None
 
 
 def _normalize_iso_bound(value: str, end_of_day: bool = False) -> str:
@@ -184,7 +184,7 @@ def audit_hanoi_openaq_stations(config_path: str | Path = "config.yaml") -> pd.D
                     continue
 
                 is_monitor = bool(loc.get("isMonitor", False))
-                station_type = "REFERENCE" if is_monitor else "LOW_COST"
+                station_type: Literal["REFERENCE", "LOW_COST"] = "REFERENCE" if is_monitor else "LOW_COST"
                 is_mobile = bool(loc.get("isMobile", False))
                 loc_first_utc = _extract_utc_timestamp(loc.get("datetimeFirst"))
                 loc_last_utc = _extract_utc_timestamp(loc.get("datetimeLast"))
