@@ -264,8 +264,9 @@ def _render_stress_fault_injection(artifacts: dict[str, Any]) -> None:
                 x=sim_dragon["timestamp_utc"],
                 y=sim_dragon["pm25_raw"],
                 mode="lines",
+                connectgaps=False,
                 name="PM2.5 sau tiêm lỗi",
-                line={"color": COLOR_REF, "width": 1.6},
+                line={"color": COLOR_REF, "width": 1.7},
             )
         )
         fig_inj.add_trace(
@@ -278,8 +279,13 @@ def _render_stress_fault_injection(artifacts: dict[str, Any]) -> None:
             )
         )
         fig_inj = style_plotly_figure(
-            fig_inj, height=320, xaxis_title="Thời gian (UTC)", yaxis_title="PM2.5 (µg/m³)"
+            fig_inj,
+            height=340,
+            xaxis_title="Thời gian (UTC)",
+            yaxis_title="PM2.5 (µg/m³)",
+            title=f"Diễn biến Tiêm lỗi & Điểm Bắt trúng — {inj_res['fault_type']}",
         )
+        fig_inj.update_layout(hovermode="x unified")
         st.plotly_chart(fig_inj, width="stretch")
 
 
@@ -422,6 +428,7 @@ def render_screen_stress_lab(artifacts: dict[str, Any], models: dict[str, Any]) 
         required=True,
         key="stress_lab_mode",
         label_visibility="collapsed",
+        width="stretch",
     )
     active_mode = selected_mode or lab_options[0]
 

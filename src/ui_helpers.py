@@ -1,23 +1,59 @@
-"""Lightweight UI styling, Vietnamese feature localization, and Plotly helpers for app.py."""
+"""Lightweight UI styling, Vietnamese feature localization, and Plotly helpers for Actro."""
 
 import html
+from pathlib import Path
 from typing import Literal
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-# Unified Light Executive Palette (Stripe / Linear Light / IQAir inspired)
-COLOR_REF = "#0F172A"                  # Dark navy/slate: Ground-truth Reference
-COLOR_CQR = "#0F766E"                  # Deep Teal: AI Calibrated (q50) / Healthy
-COLOR_BAND = "rgba(15, 118, 110, 0.14)"  # Soft Teal fill: CQR [q10, q90]
-COLOR_RAW = "#E11D48"                  # Sharp Rose-Red: Raw sensor / Hard fault
-COLOR_HUMID = "rgba(59, 130, 246, 0.08)"  # Soft Blue tint: RH >= 85% condensation risk
-COLOR_AMBER = "#D97706"                # Amber: Suspect Drift / Warning
-COLOR_PURPLE = "#7C3AED"               # Violet: Flatline
-COLOR_SLATE_MUTED = "#94A3B8"          # Muted Gray: Inactive historical stations
-COLOR_GRID = "#E2E8F0"                 # Subtle horizontal gridlines
-MAP_STYLE = "carto-positron"           # Clean, light, minimal basemap
+from src.ui_theme import (
+    BORDER_STRONG,
+    COLOR_AMBER,
+    COLOR_BAND,
+    COLOR_CQR,
+    COLOR_GRID,
+    COLOR_HUMID,
+    COLOR_PURPLE,
+    COLOR_RAW,
+    COLOR_REF,
+    COLOR_SLATE_MUTED,
+    FONT_FAMILY,
+    MAP_STYLE,
+    PLOTLY_TEMPLATE_NAME,
+    SENSOR_STATUS_META,
+    SURFACE_CARD,
+    TEXT_PRIMARY,
+    compute_map_center_zoom,
+    register_actro_plotly_template,
+)
+
+__all__ = [
+    "COLOR_AMBER",
+    "COLOR_BAND",
+    "COLOR_CQR",
+    "COLOR_GRID",
+    "COLOR_HUMID",
+    "COLOR_PURPLE",
+    "COLOR_RAW",
+    "COLOR_REF",
+    "COLOR_SLATE_MUTED",
+    "FEATURE_LABELS_VI",
+    "MAP_STYLE",
+    "SENSOR_STATUS_META",
+    "STATION_SHORT_NAMES_VI",
+    "contiguous_high_rh_spans",
+    "inject_executive_css",
+    "render_kpi_card",
+    "resample_for_display",
+    "shorten_station_name",
+    "style_plotly_figure",
+    "style_plotly_map",
+    "translate_feature_name",
+]
+
+_STYLES_CSS_PATH = Path(__file__).resolve().parent / "assets" / "styles.css"
 
 FEATURE_LABELS_VI: dict[str, str] = {
     "pm25_raw": "PM2.5 đo thô tại cảm biến",
@@ -64,7 +100,6 @@ FEATURE_LABELS_VI: dict[str, str] = {
     "ref_nearest_minus_idw": "Độ dốc không gian cục bộ",
 }
 
-
 STATION_SHORT_NAMES_VI: dict[str, str] = {
     "Số 1 đường Giải Phóng - phường Bạch Mai - ĐHBK": "ĐHBK - Giải Phóng",
     "Công viên Nhân Chính - Khuất Duy Tiến": "CV Nhân Chính",
@@ -73,6 +108,8 @@ STATION_SHORT_NAMES_VI: dict[str, str] = {
     "556 Nguyễn Văn Cừ": "556 Nguyễn Văn Cừ",
     "Dragon": "Dragon",
 }
+
+_ALLOWED_DELTA_TYPES = {"positive", "negative", "warning", "neutral"}
 
 
 def shorten_station_name(name: str) -> str:
@@ -91,171 +128,9 @@ def translate_feature_name(feature_name: str) -> str:
 
 
 def inject_executive_css() -> None:
-    """Inject clean Light Executive SaaS CSS hiding boilerplate toolbar chrome."""
-    st.markdown(
-        """
-        <style>
-        #MainMenu {visibility: hidden;}
-        footer {visibility: hidden;}
-        .stDeployButton, [data-testid="stToolbar"] {
-            display: none !important;
-        }
-        .block-container {
-            padding-top: 1.25rem;
-            padding-bottom: 2rem;
-            max-width: 1400px;
-        }
-        .exec-topbar-brand {
-            font-size: 1.65rem;
-            font-weight: 800;
-            color: #0F172A;
-            letter-spacing: -0.02em;
-            line-height: 1.15;
-            margin: 0;
-        }
-        .exec-topbar-sub {
-            font-size: 0.88rem;
-            color: #64748B;
-            margin-top: 4px;
-            margin-bottom: 0;
-        }
-        .exec-topbar-badges {
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: flex-end;
-            align-items: center;
-            gap: 8px;
-            padding-top: 4px;
-        }
-        .exec-pill-neutral {
-            display: inline-block;
-            padding: 4px 12px;
-            border-radius: 999px;
-            background-color: #FFFFFF;
-            color: #0F172A;
-            border: 1px solid #E2E8F0;
-            font-weight: 600;
-            font-size: 0.80rem;
-        }
-        [data-testid="stButtonGroup"] {
-            background-color: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 12px;
-            padding: 4px;
-            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-        }
-        [data-testid="stButtonGroup"] button {
-            border-radius: 8px !important;
-            border: none !important;
-            font-weight: 600 !important;
-            font-size: 0.88rem !important;
-            color: #475569 !important;
-            background-color: transparent !important;
-            transition: all 0.15s ease;
-        }
-        [data-testid="stButtonGroup"] button:hover {
-            background-color: #F1F5F9 !important;
-            color: #0F172A !important;
-        }
-        [data-testid="stButtonGroup"] button[aria-pressed="true"],
-        [data-testid="stButtonGroup"] button[aria-checked="true"],
-        [data-testid="stButtonGroup"] button[kind*="Active"] {
-            background-color: #0F766E !important;
-            color: #FFFFFF !important;
-            box-shadow: 0 1px 2px rgba(15, 118, 110, 0.25);
-        }
-        .exec-kpi-card {
-            background-color: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 12px;
-            padding: 16px 18px;
-            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
-            margin-bottom: 0.75rem;
-        }
-        .exec-kpi-label {
-            font-size: 0.82rem;
-            font-weight: 600;
-            color: #64748B;
-            letter-spacing: 0.01em;
-            margin-bottom: 6px;
-        }
-        .exec-kpi-value {
-            font-size: 1.65rem;
-            font-weight: 700;
-            color: #0F172A;
-            line-height: 1.2;
-            margin-bottom: 6px;
-        }
-        .exec-kpi-delta {
-            display: inline-block;
-            font-size: 0.78rem;
-            font-weight: 600;
-            padding: 2px 8px;
-            border-radius: 999px;
-        }
-        .exec-delta-positive {
-            background-color: #ECFDF5;
-            color: #0F766E;
-        }
-        .exec-delta-negative {
-            background-color: #FFF1F2;
-            color: #E11D48;
-        }
-        .exec-delta-warning {
-            background-color: #FFFBEB;
-            color: #B45309;
-        }
-        .exec-delta-neutral {
-            background-color: #F1F5F9;
-            color: #475569;
-        }
-        .exec-callout {
-            background-color: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-left: 4px solid #0F766E;
-            border-radius: 10px;
-            padding: 14px 16px;
-            color: #0F172A;
-            font-size: 0.9rem;
-            line-height: 1.5;
-        }
-        .exec-banner-real {
-            background-color: #F0FDFA;
-            border: 1px solid #99F6E4;
-            color: #0F766E;
-            border-radius: 10px;
-            padding: 10px 14px;
-            font-size: 0.88rem;
-            font-weight: 500;
-            margin-bottom: 1rem;
-        }
-        .exec-pill-ok {
-            display: inline-block;
-            padding: 4px 12px;
-            border-radius: 999px;
-            background-color: #ECFDF5;
-            color: #0F766E;
-            border: 1px solid #99F6E4;
-            font-weight: 700;
-            font-size: 0.82rem;
-        }
-        .exec-pill-warn {
-            display: inline-block;
-            padding: 4px 12px;
-            border-radius: 999px;
-            background-color: #FFF1F2;
-            color: #E11D48;
-            border: 1px solid #FECDD3;
-            font-weight: 700;
-            font-size: 0.82rem;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-_ALLOWED_DELTA_TYPES = {"positive", "negative", "warning", "neutral"}
+    """Inject Light Data Control Room CSS from ``src/assets/styles.css``."""
+    css_text = _STYLES_CSS_PATH.read_text(encoding="utf-8")
+    st.markdown(f"<style>{css_text}</style>", unsafe_allow_html=True)
 
 
 def render_kpi_card(
@@ -264,7 +139,7 @@ def render_kpi_card(
     delta_text: str = "",
     delta_type: Literal["positive", "negative", "warning", "neutral"] = "neutral",
 ) -> None:
-    """Render a high-contrast light executive KPI card using custom HTML/CSS."""
+    """Render an equal-height light executive KPI card with escaped text and tabular numerals."""
     safe_label = html.escape(str(label)).replace("$", "&#36;")
     safe_value = html.escape(str(value)).replace("$", "&#36;")
     safe_delta_type = delta_type if delta_type in _ALLOWED_DELTA_TYPES else "neutral"
@@ -292,16 +167,23 @@ def style_plotly_figure(
     title: str | None = None,
     show_legend: bool = True,
 ) -> go.Figure:
-    """Apply crisp white executive styling to any Plotly figure."""
+    """Apply unified ``actro_light`` Control Room template and safe margins to any Plotly figure."""
+    register_actro_plotly_template()
+    top_margin = 76 if (title and show_legend) else (52 if (title or show_legend) else 20)
     fig.update_layout(
-        template="plotly_white",
-        paper_bgcolor="#FFFFFF",
-        plot_bgcolor="#FFFFFF",
-        font={"family": "sans-serif", "color": "#0F172A", "size": 12},
-        title={"text": title, "font": {"size": 14, "color": "#0F172A"}, "x": 0.0} if title else None,
+        template=PLOTLY_TEMPLATE_NAME,
+        paper_bgcolor=SURFACE_CARD,
+        plot_bgcolor=SURFACE_CARD,
+        font={"family": FONT_FAMILY, "color": TEXT_PRIMARY, "size": 12},
+        title={"text": title, "font": {"size": 14, "color": TEXT_PRIMARY}, "x": 0.0, "y": 0.96} if title else None,
         height=height,
-        margin={"l": 16, "r": 20, "t": 48 if (title or show_legend) else 18, "b": 20},
+        margin={"l": 16, "r": 24, "t": top_margin, "b": 28},
         showlegend=show_legend,
+        hoverlabel={
+            "bgcolor": SURFACE_CARD,
+            "bordercolor": BORDER_STRONG,
+            "font": {"family": FONT_FAMILY, "size": 12, "color": TEXT_PRIMARY},
+        },
         legend={
             "orientation": "h",
             "yanchor": "bottom",
@@ -315,6 +197,7 @@ def style_plotly_figure(
             "showgrid": False,
             "linecolor": COLOR_GRID,
             "zeroline": False,
+            "automargin": True,
         },
         yaxis={
             "title": yaxis_title,
@@ -323,6 +206,57 @@ def style_plotly_figure(
             "gridwidth": 1,
             "zeroline": False,
             "showline": False,
+            "automargin": True,
+        },
+    )
+    return fig
+
+
+def style_plotly_map(
+    fig: go.Figure,
+    lats: list[float],
+    lons: list[float],
+    height: int = 430,
+    width_hint_px: int = 720,
+    padding_factor: float = 1.45,
+    fallback_lat: float = 21.0285,
+    fallback_lon: float = 105.8542,
+) -> go.Figure:
+    """Apply unified ``actro_light`` template, crisp hoverlabel, and auto-fit bounds to Scattermap."""
+    register_actro_plotly_template()
+    center_lat, center_lon, zoom = compute_map_center_zoom(
+        lats,
+        lons,
+        width_px=width_hint_px,
+        height_px=height,
+        padding_factor=padding_factor,
+        fallback_lat=fallback_lat,
+        fallback_lon=fallback_lon,
+    )
+    fig.update_layout(
+        template=PLOTLY_TEMPLATE_NAME,
+        paper_bgcolor=SURFACE_CARD,
+        font={"family": FONT_FAMILY, "color": TEXT_PRIMARY, "size": 12},
+        hoverlabel={
+            "bgcolor": SURFACE_CARD,
+            "bordercolor": BORDER_STRONG,
+            "font": {"family": FONT_FAMILY, "size": 12, "color": TEXT_PRIMARY},
+        },
+        map={
+            "style": MAP_STYLE,
+            "center": {"lat": center_lat, "lon": center_lon},
+            "zoom": zoom,
+        },
+        height=height,
+        margin={"l": 0, "r": 0, "t": 36, "b": 0},
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "xanchor": "left",
+            "x": 0.0,
+            "bgcolor": "rgba(255,255,255,0)",
+            "font": {"size": 11.5, "color": TEXT_PRIMARY},
         },
     )
     return fig
@@ -361,7 +295,7 @@ def resample_for_display(
     resolution_mode: str,
     numeric_cols: list[str],
 ) -> tuple[pd.DataFrame, str, int]:
-    """Resample time-series smoothly when >21 days to avoid spaghetti plots."""
+    """Resample time-series smoothly when >21 days while preserving outage gaps as NaN."""
     if df.empty:
         return df, "1 giờ", 1
     ordered = df.sort_values("timestamp_utc").copy()
@@ -378,11 +312,11 @@ def resample_for_display(
         freq, label, step_h = "1D", "Trung bình ngày (24h)", 24
 
     avail_cols = [c for c in numeric_cols if c in ordered.columns]
+    # Keep interior NaN rows on the regular grid so Plotly breaks lines honestly across outages.
     resampled = (
         ordered.set_index("timestamp_utc")[avail_cols]
         .resample(freq)
         .mean()
-        .dropna(how="all")
         .reset_index()
     )
     return resampled, label, step_h

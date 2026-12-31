@@ -12,10 +12,11 @@ from src.ui_helpers import (
     COLOR_CQR,
     COLOR_RAW,
     COLOR_REF,
-    MAP_STYLE,
     render_kpi_card,
     style_plotly_figure,
+    style_plotly_map,
 )
+from src.ui_theme import FONT_FAMILY
 
 
 def render_screen_decision(artifacts: dict[str, Any]) -> None:
@@ -92,36 +93,62 @@ def render_screen_decision(artifacts: dict[str, Any]) -> None:
                 hoverinfo="text",
             )
         )
+        all_lats = active_map["lat"].astype(float).tolist()
+        all_lons = active_map["lon"].astype(float).tolist()
         if not ranked_df.empty:
-            fig_plan.add_trace(
-                go.Scattermap(
-                    lat=ranked_df["lat"],
-                    lon=ranked_df["lon"],
-                    mode="markers+text",
-                    marker={"size": 20, "color": COLOR_RAW},
-                    text=[f"  #{int(r['rank'])} {r['name']}" for _, r in ranked_df.iterrows()],
-                    textposition="middle right",
-                    textfont={"color": COLOR_REF, "size": 12, "family": "sans-serif"},
-                    name="Top 5 Vị trí Đề xuất",
-                    hovertext=[
-                        f"<b>Hạng #{int(r['rank'])}: {html.escape(str(r['name']))}</b><br>Độ bất định TB: {float(r['mean_uncertainty_width']):.1f} µg/m³<br>Cách trạm chuẩn: {float(r['nearest_active_km']):.1f} km<br>Điểm ưu tiên: {float(r['priority_score']):.2f}"
-                        for _, r in ranked_df.iterrows()
-                    ],
-                    hoverinfo="text",
-                )
+            all_lats.extend(ranked_df["lat"].astype(float).tolist())
+            all_lons.extend(ranked_df["lon"].astype(float).tolist())
+            active_coords = list(
+                zip(active_map["lat"].astype(float), active_map["lon"].astype(float), strict=True)
             )
-        fig_plan.update_layout(
-            map={
-                "style": MAP_STYLE,
-                "center": {
-                    "lat": float(cfg["region"]["center_lat"]),
-                    "lon": float(cfg["region"]["center_lon"]),
-                },
-                "zoom": 10.2,
-            },
-            height=410,
-            margin={"l": 0, "r": 0, "t": 34, "b": 0},
-            legend={"orientation": "h", "yanchor": "bottom", "y": 1.01, "x": 0.0, "bgcolor": "rgba(255,255,255,0)"},
+            grouped_pts: dict[str, list[tuple[Any, str]]] = {}
+            for _, r in ranked_df.iterrows():
+                c_lat = float(r["lat"])
+                c_lon = float(r["lon"])
+                anchor_to_east = any(
+                    (a_lon > c_lon) and (a_lon - c_lon < 0.06) and (abs(a_lat - c_lat) < 0.025)
+                    for a_lat, a_lon in active_coords
+                )
+                # Shift label left when an active reference marker sits immediately east or near eastern edge.
+                if anchor_to_east or c_lon > max(all_lons) - 0.01:
+                    pos = "middle left"
+                    label_txt = f"#{int(r['rank'])} {r['name']}  "
+                elif c_lat > max(all_lats) - 0.01:
+                    pos = "bottom center"
+                    label_txt = f"#{int(r['rank'])} {r['name']}"
+                else:
+                    pos = "middle right"
+                    label_txt = f"  #{int(r['rank'])} {r['name']}"
+                grouped_pts.setdefault(pos, []).append((r, label_txt))
+            for idx_pos, (pos, items) in enumerate(grouped_pts.items()):
+                fig_plan.add_trace(
+                    go.Scattermap(
+                        lat=[float(row["lat"]) for row, _ in items],
+                        lon=[float(row["lon"]) for row, _ in items],
+                        mode="markers+text",
+                        marker={"size": 18, "color": COLOR_RAW},
+                        text=[lbl for _, lbl in items],
+                        textposition=pos,
+                        textfont={"color": COLOR_REF, "size": 12, "family": FONT_FAMILY},
+                        name="Top 5 Vị trí Đề xuất",
+                        legendgroup="top5_candidates",
+                        showlegend=(idx_pos == 0),
+                        hovertext=[
+                            f"<b>Hạng #{int(row['rank'])}: {html.escape(str(row['name']))}</b><br>Độ bất định TB: {float(row['mean_uncertainty_width']):.1f} µg/m³<br>Cách trạm chuẩn: {float(row['nearest_active_km']):.1f} km<br>Điểm ưu tiên: {float(row['priority_score']):.2f}"
+                            for row, _ in items
+                        ],
+                        hoverinfo="text",
+                    )
+                )
+        fig_plan = style_plotly_map(
+            fig_plan,
+            lats=all_lats,
+            lons=all_lons,
+            height=430,
+            width_hint_px=760,
+            padding_factor=1.55,
+            fallback_lat=float(cfg["region"]["center_lat"]),
+            fallback_lon=float(cfg["region"]["center_lon"]),
         )
         with col_map:
             st.plotly_chart(fig_plan, width="stretch")
@@ -216,11 +243,12 @@ def render_screen_decision(artifacts: dict[str, Any]) -> None:
             )
             fig_roi = style_plotly_figure(
                 fig_roi,
-                height=290,
+                height=300,
                 yaxis_title="Tổng Chi phí 3 Năm (USD)",
                 title="So sánh Cơ cấu Vốn Đầu tư & Vận hành",
             )
-            fig_roi.update_layout(barmode="stack")
+            fig_roi.update_layout(barmode="stack", hovermode="x unified")
+            fig_roi.update_yaxes(tickprefix="$", separatethousands=True)
             st.plotly_chart(fig_roi, width="stretch")
 
         with col_duty:

@@ -13,9 +13,9 @@ from src.ui_helpers import (
     COLOR_CQR,
     COLOR_RAW,
     COLOR_SLATE_MUTED,
-    MAP_STYLE,
     render_kpi_card,
     shorten_station_name,
+    style_plotly_map,
 )
 
 
@@ -131,18 +131,15 @@ def render_screen_overview(artifacts: dict[str, Any]) -> None:
             )
         )
 
-    fig_map.update_layout(
-        map={
-            "style": MAP_STYLE,
-            "center": {
-                "lat": float(cfg["region"]["center_lat"]),
-                "lon": float(cfg["region"]["center_lon"]),
-            },
-            "zoom": 10.3,
-        },
+    fig_map = style_plotly_map(
+        fig_map,
+        lats=map_df["lat"].tolist(),
+        lons=map_df["lon"].tolist(),
         height=440,
-        margin={"l": 0, "r": 0, "t": 34, "b": 0},
-        legend={"orientation": "h", "yanchor": "bottom", "y": 1.01, "x": 0.0, "bgcolor": "rgba(255,255,255,0)"},
+        width_hint_px=680,
+        padding_factor=1.32,
+        fallback_lat=float(cfg["region"]["center_lat"]),
+        fallback_lon=float(cfg["region"]["center_lon"]),
     )
 
     with col_map:

@@ -185,8 +185,9 @@ def render_screen_calibration(artifacts: dict[str, Any]) -> None:
             x=plot_ready["timestamp_utc"],
             y=plot_ready["raw"],
             mode="lines",
-            line={"color": COLOR_RAW, "width": 1.1, "dash": "dot"},
-            opacity=0.65,
+            connectgaps=False,
+            line={"color": COLOR_RAW, "width": 1.15, "dash": "dot"},
+            opacity=0.72,
             name="Cảm biến thô (Dragon)",
         )
     )
@@ -195,6 +196,7 @@ def render_screen_calibration(artifacts: dict[str, Any]) -> None:
             x=plot_ready["timestamp_utc"],
             y=plot_ready["y_true"],
             mode="lines",
+            connectgaps=False,
             line={"color": COLOR_REF, "width": 2.1},
             name="Trạm chuẩn đối chứng",
         )
@@ -204,6 +206,7 @@ def render_screen_calibration(artifacts: dict[str, Any]) -> None:
             x=plot_ready["timestamp_utc"],
             y=plot_ready["q50"],
             mode="lines",
+            connectgaps=False,
             line={"color": COLOR_CQR, "width": 2.3},
             name="AI Hiệu chuẩn (q50)",
         )
@@ -313,5 +316,5 @@ def render_screen_calibration(artifacts: dict[str, Any]) -> None:
             title=f"8 Yếu tố Ảnh hưởng Lớn nhất (Nền: {shap_res['base_value']:.1f} → AI: {shap_res['q50']:.1f} µg/m³)",
             show_legend=False,
         )
-        fig_shap.update_layout(margin={"l": 16, "r": 54, "t": 48, "b": 28})
+        fig_shap.update_layout(margin={"l": 16, "r": 68, "t": 52, "b": 32})
         st.plotly_chart(fig_shap, width="stretch")

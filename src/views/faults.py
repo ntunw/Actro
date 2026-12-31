@@ -8,10 +8,8 @@ import streamlit as st
 from src.schemas import SensorStatus
 from src.ui_data import STATION_TYPE_VI
 from src.ui_helpers import (
-    COLOR_AMBER,
-    COLOR_PURPLE,
-    COLOR_RAW,
     COLOR_REF,
+    SENSOR_STATUS_META,
     render_kpi_card,
     resample_for_display,
     style_plotly_figure,
@@ -82,11 +80,12 @@ def render_screen_fault_diagnosis(artifacts: dict[str, Any]) -> None:
                 "neutral",
             )
         with c2:
+            drift_hrs = int(row_s["suspect_drift_count"])
             render_kpi_card(
                 "Tỷ lệ giờ Khỏe mạnh",
                 f"{float(row_s['healthy_pct']):.1f}%",
-                f"Trôi nền: {int(row_s['suspect_drift_count']):,} giờ",
-                "positive",
+                f"Trôi nền: {drift_hrs:,} giờ",
+                "warning" if drift_hrs > 0 else "positive",
             )
         with c3:
             render_kpi_card(
@@ -118,6 +117,7 @@ def render_screen_fault_diagnosis(artifacts: dict[str, Any]) -> None:
                 x=bg_df["timestamp_utc"],
                 y=bg_df["ref_idw_pm25"],
                 mode="lines",
+                connectgaps=False,
                 line={"color": COLOR_REF, "width": 1.4},
                 opacity=0.5,
                 name="Mặt bằng cụm chuẩn lân cận",
@@ -128,16 +128,18 @@ def render_screen_fault_diagnosis(artifacts: dict[str, Any]) -> None:
             x=bg_df["timestamp_utc"],
             y=bg_df["pm25_raw"],
             mode="lines",
+            connectgaps=False,
             line={"color": "#475569", "width": 1.6},
             name=f"PM2.5 đo tại trạm ({bg_label})",
         )
     )
 
-    for status_val, label_vi, color_hex, sym, sz in [
-        (SensorStatus.FAULT_SPIKE.value, "Nhảy vọt bất thường", COLOR_RAW, "diamond", 8),
-        (SensorStatus.FAULT_FLATLINE.value, "Đứng hình (kẹt giá trị)", COLOR_PURPLE, "square", 7),
-        (SensorStatus.SUSPECT_DRIFT.value, "Trôi nền (lệch kéo dài)", COLOR_AMBER, "circle", 4),
-    ]:
+    for status_val in (
+        SensorStatus.FAULT_SPIKE.value,
+        SensorStatus.FAULT_FLATLINE.value,
+        SensorStatus.SUSPECT_DRIFT.value,
+    ):
+        meta = SENSOR_STATUS_META[status_val]
         f_sub = st_df.loc[st_df["sensor_status"] == status_val]
         if not f_sub.empty:
             fig_fault.add_trace(
@@ -145,8 +147,12 @@ def render_screen_fault_diagnosis(artifacts: dict[str, Any]) -> None:
                     x=f_sub["timestamp_utc"],
                     y=f_sub["pm25_raw"],
                     mode="markers",
-                    marker={"color": color_hex, "size": sz, "symbol": sym},
-                    name=f"{label_vi} ({len(f_sub)}h)",
+                    marker={
+                        "color": meta["color"],
+                        "size": meta["size"],
+                        "symbol": meta["symbol"],
+                    },
+                    name=f"{meta['label_vi']} ({len(f_sub)}h)",
                 )
             )
 
