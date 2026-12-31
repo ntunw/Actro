@@ -36,7 +36,6 @@ data/silver/hanoi_hourly_silver.parquet
 !data/silver/hanoi_diagnosed_silver.parquet
 
 # Gold layer (all artifacts < 10 MB; tracked for offline-first dashboard startup)
-data/gold/*
 !data/gold/.gitkeep
 !data/gold/*
 

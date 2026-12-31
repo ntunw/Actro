@@ -1,27 +1,19 @@
 """Physical, meteorological, causal time-series, and Leave-Self-Out spatial features."""
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from src import load_config
-from src.fault_diagnosis import SensorFaultEngine, run_fault_diagnosis_pipeline
-from src.ingest import haversine_km
+from src.fault_diagnosis import run_fault_diagnosis_pipeline
 from src.schemas import SensorStatus
+from src.utils import compute_idw_spatial_stats, haversine_km, resolve_config, to_utc_ns
 
-
-def _resolve_config(config: dict[str, Any] | str | Path) -> dict[str, Any]:
-    """Load YAML config when a path is provided, or return config dict directly."""
-    if isinstance(config, dict):
-        return config
-    return load_config(config)
-
-
-def _to_utc_ns(values: Any) -> pd.Series:
-    """Normalize timestamps strictly to datetime64[ns, UTC]."""
-    return pd.to_datetime(values, utc=True).astype("datetime64[ns, UTC]")
+_resolve_config = resolve_config
+_to_utc_ns = to_utc_ns
 
 
 def build_physical_features(
@@ -224,35 +216,13 @@ def build_physical_features(
                 ],
                 dtype="float64",
             )
-            weights = 1.0 / np.power(dists + idw_offset_km, idw_power)
-
             mat = ref_pivot.reindex(index=target_ts, columns=eligible_refs).to_numpy(dtype="float64")
-            valid_mask = ~np.isnan(mat)
-            counts = valid_mask.sum(axis=1).astype("int64")
-
-            idw_vals = np.full(len(target_ts), np.nan, dtype="float64")
-            nearest_pm = np.full(len(target_ts), np.nan, dtype="float64")
-            nearest_dist = np.full(len(target_ts), np.nan, dtype="float64")
-            neigh_std = np.full(len(target_ts), np.nan, dtype="float64")
-
-            has_one = counts >= 1
-            if has_one.any():
-                mat_1 = mat[has_one]
-                vm_1 = valid_mask[has_one]
-                w_mat = np.where(vm_1, weights[None, :], 0.0)
-                idw_vals[has_one] = np.sum(np.where(vm_1, mat_1 * w_mat, 0.0), axis=1) / np.sum(
-                    w_mat, axis=1
-                )
-
-                d_mat = np.where(vm_1, dists[None, :], np.inf)
-                nearest_idx = np.argmin(d_mat, axis=1)
-                row_ar = np.arange(len(mat_1))
-                nearest_dist[has_one] = d_mat[row_ar, nearest_idx]
-                nearest_pm[has_one] = mat_1[row_ar, nearest_idx]
-
-            has_two = counts >= 2
-            if has_two.any():
-                neigh_std[has_two] = np.nanstd(mat[has_two], axis=1, ddof=1)
+            idw_vals, nearest_pm, nearest_dist, counts, neigh_std = compute_idw_spatial_stats(
+                mat=mat,
+                dists=dists,
+                idw_offset_km=idw_offset_km,
+                idw_power=idw_power,
+            )
 
             work.loc[sid_mask, "ref_idw_pm25"] = idw_vals
             work.loc[sid_mask, "ref_nearest_pm25"] = nearest_pm
@@ -311,10 +281,7 @@ def validate_no_future_leakage(
         cutoff_ts = pd.Timestamp(unique_ts[cutoff_idx]).tz_convert("UTC")
     else:
         cutoff_ts = pd.Timestamp(cutoff_timestamp)
-        if cutoff_ts.tzinfo is None:
-            cutoff_ts = cutoff_ts.tz_localize("UTC")
-        else:
-            cutoff_ts = cutoff_ts.tz_convert("UTC")
+        cutoff_ts = cutoff_ts.tz_localize("UTC") if cutoff_ts.tzinfo is None else cutoff_ts.tz_convert("UTC")
 
     future_mask = ts_series > cutoff_ts
     past_mask = ts_series <= cutoff_ts

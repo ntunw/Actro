@@ -6,7 +6,6 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 
-from src import load_config
 from src.calibration import ConformalQuantileCalibrator, compute_regression_metrics
 from src.decision_engine import (
     _build_revival_candidates,
@@ -17,18 +16,10 @@ from src.decision_engine import (
 )
 from src.fault_diagnosis import SensorFaultEngine
 from src.schemas import SensorStatus
+from src.utils import resolve_config, to_utc_ns
 
-
-def _resolve_config(config: dict[str, Any] | str | Path) -> dict[str, Any]:
-    """Load YAML config from path or return dictionary directly."""
-    if isinstance(config, dict):
-        return config
-    return load_config(config)
-
-
-def _to_utc_ns(values: Any) -> pd.Series:
-    """Normalize timestamps strictly to datetime64[ns, UTC]."""
-    return pd.to_datetime(values, utc=True).astype("datetime64[ns, UTC]")
+_resolve_config = resolve_config
+_to_utc_ns = to_utc_ns
 
 
 def evaluate_track_a_window(
@@ -69,8 +60,8 @@ def evaluate_track_a_window(
     return {
         "start_utc": t_start.isoformat(),
         "end_utc": t_end.isoformat(),
-        "n_samples": int(len(sliced)),
-        "n_high_rh": int(len(high_rh_slice)),
+        "n_samples": len(sliced),
+        "n_high_rh": len(high_rh_slice),
         "full": _metrics_bundle(sliced),
         "high_rh": _metrics_bundle(high_rh_slice),
         "filtered_df": sliced,
@@ -226,7 +217,7 @@ def inject_controlled_fault(
         "fault_type": fault_upper,
         "expected_status": expected_status,
         "target_sensor_id": sid,
-        "injected_hours": int(len(target_indices)),
+        "injected_hours": len(target_indices),
         "detected": detected,
         "detected_hours_count": int(detected_mask.sum()),
         "first_detected_offset_hours": first_offset,
@@ -446,7 +437,12 @@ def run_scale_latency_benchmark(
     n_rows: int = 4800,
 ) -> dict[str, Any]:
     """Measure real batch inference latency (ms) on ``n_rows`` for Track A and Track B models."""
-    track_a_slice = gold_df.loc[gold_df["sensor_id"] == 14581375].copy()
+    target_sid = int(track_a_model.config.get("calibration", {}).get("target_sensor_id", -1))
+    track_a_slice = (
+        gold_df.loc[gold_df["sensor_id"] == target_sid].copy()
+        if target_sid > 0 and "sensor_id" in gold_df.columns
+        else pd.DataFrame()
+    )
     if track_a_slice.empty:
         track_a_slice = gold_df.copy()
 

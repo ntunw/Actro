@@ -69,7 +69,6 @@ quality_control:
   high_humidity_threshold: 85.0
   min_valid_pm25: 0.0
   max_valid_pm25: 1000.0
-  max_interpolate_hours: 3
 
 fault_diagnosis:
   flatline_min_hours: 6

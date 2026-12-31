@@ -9,20 +9,16 @@ import pandas as pd
 
 from src import load_config
 from src.calibration import ConformalQuantileCalibrator
-from src.ingest import haversine_km
-from src.utils import load_verified_joblib
+from src.utils import (
+    compute_idw_spatial_stats,
+    haversine_km,
+    load_verified_joblib,
+    resolve_config,
+    to_utc_ns,
+)
 
-
-def _resolve_config(config: dict[str, Any] | str | Path) -> dict[str, Any]:
-    """Load YAML config from path or return dictionary directly."""
-    if isinstance(config, dict):
-        return config
-    return load_config(config)
-
-
-def _to_utc_ns(values: Any) -> pd.Series:
-    """Normalize timestamps strictly to datetime64[ns, UTC]."""
-    return pd.to_datetime(values, utc=True).astype("datetime64[ns, UTC]")
+_resolve_config = resolve_config
+_to_utc_ns = to_utc_ns
 
 
 def _nearest_district_pop_score(
@@ -208,7 +204,7 @@ def _prepare_candidate_features(
     base_active_coords: dict[int | str, tuple[float, float]] | None = None,
 ) -> tuple[pd.DataFrame, float, np.ndarray]:
     """Compute neighbor spatial features for one candidate across env_df without running model yet."""
-    neighbor_ids = [nid for nid in current_coords.keys() if nid in current_ref_pivot.columns]
+    neighbor_ids = [nid for nid in current_coords if nid in current_ref_pivot.columns]
     dists = np.array(
         [
             haversine_km(cand_lat, cand_lon, current_coords[nid][0], current_coords[nid][1])
@@ -216,34 +212,14 @@ def _prepare_candidate_features(
         ],
         dtype="float64",
     )
-    weights = 1.0 / np.power(dists + idw_offset_km, idw_power)
-
     mat = current_ref_pivot[neighbor_ids].to_numpy(dtype="float64")
-    valid_mask = ~np.isnan(mat)
-    counts = valid_mask.sum(axis=1).astype("int64")
+    idw_vals, nearest_pm, nearest_dist, counts, neigh_std = compute_idw_spatial_stats(
+        mat=mat,
+        dists=dists,
+        idw_offset_km=idw_offset_km,
+        idw_power=idw_power,
+    )
     has_one = counts >= 1
-
-    idw_vals = np.full(len(env_df), np.nan, dtype="float64")
-    nearest_pm = np.full(len(env_df), np.nan, dtype="float64")
-    nearest_dist = np.full(len(env_df), np.nan, dtype="float64")
-    neigh_std = np.full(len(env_df), np.nan, dtype="float64")
-
-    if has_one.any():
-        mat_1 = mat[has_one]
-        vm_1 = valid_mask[has_one]
-        w_mat = np.where(vm_1, weights[None, :], 0.0)
-        idw_vals[has_one] = np.sum(np.where(vm_1, mat_1 * w_mat, 0.0), axis=1) / np.sum(
-            w_mat, axis=1
-        )
-        d_mat = np.where(vm_1, dists[None, :], np.inf)
-        nearest_idx = np.argmin(d_mat, axis=1)
-        row_ar = np.arange(len(mat_1))
-        nearest_dist[has_one] = d_mat[row_ar, nearest_idx]
-        nearest_pm[has_one] = mat_1[row_ar, nearest_idx]
-
-    has_two = counts >= 2
-    if has_two.any():
-        neigh_std[has_two] = np.nanstd(mat[has_two], axis=1, ddof=1)
 
     cand_df = env_df.loc[has_one].copy()
     cand_df["lat"] = cand_lat
@@ -847,7 +823,7 @@ def compute_network_roi(
     coverage_multiplier = all_ref_total / hybrid_total if hybrid_total > 0 else 1.0
 
     # Keep anchor:low-cost ratio proportional when scaling on the same 3-year budget
-    nodes_same_budget = int(round(n_target_nodes * coverage_multiplier))
+    nodes_same_budget = round(n_target_nodes * coverage_multiplier)
     reference_cost_per_node_3yr = all_ref_total / n_target_nodes
     hybrid_cost_per_node_3yr = hybrid_total / n_target_nodes
 

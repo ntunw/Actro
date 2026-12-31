@@ -7,20 +7,11 @@ import numpy as np
 import pandas as pd
 
 from src import load_config
-from src.ingest import haversine_km
 from src.schemas import SensorStatus
+from src.utils import haversine_km, resolve_config, to_utc_ns
 
-
-def _resolve_config(config: dict[str, Any] | str | Path) -> dict[str, Any]:
-    """Load YAML config when a file path is provided, or return config dict directly."""
-    if isinstance(config, dict):
-        return config
-    return load_config(config)
-
-
-def _to_utc_ns(values: Any) -> pd.Series:
-    """Normalize timestamps strictly to datetime64[ns, UTC]."""
-    return pd.to_datetime(values, utc=True).astype("datetime64[ns, UTC]")
+_resolve_config = resolve_config
+_to_utc_ns = to_utc_ns
 
 
 class SensorFaultEngine:

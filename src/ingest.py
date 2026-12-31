@@ -4,7 +4,7 @@ import argparse
 import math
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,26 +14,13 @@ from dotenv import load_dotenv
 
 from src import load_config
 from src.schemas import StationMeta, validate_silver_dataframe
+from src.utils import haversine_km, to_utc_ns
 
 load_dotenv(override=False)
 
-_EARTH_RADIUS_KM = 6371.0088
+__all__ = ["haversine_km"]
 
-
-def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Compute great-circle Haversine distance in kilometers between two WGS84 points."""
-    phi1 = math.radians(lat1)
-    phi2 = math.radians(lat2)
-    d_phi = math.radians(lat2 - lat1)
-    d_lambda = math.radians(lon2 - lon1)
-
-    a = (
-        math.sin(d_phi / 2.0) ** 2
-        + math.cos(phi1) * math.cos(phi2) * (math.sin(d_lambda / 2.0) ** 2)
-    )
-    a = min(1.0, max(0.0, a))
-    c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
-    return _EARTH_RADIUS_KM * c
+_to_utc_ns = to_utc_ns
 
 
 def _extract_utc_timestamp(dt_obj: dict[str, Any] | None) -> str | None:
@@ -42,11 +29,6 @@ def _extract_utc_timestamp(dt_obj: dict[str, Any] | None) -> str | None:
         return None
     utc_value = dt_obj.get("utc")
     return str(utc_value) if utc_value is not None else None
-
-
-def _to_utc_ns(series_or_values: Any) -> pd.Series:
-    """Normalize datetime values strictly to timezone-aware datetime64[ns, UTC]."""
-    return pd.to_datetime(series_or_values, utc=True).astype("datetime64[ns, UTC]")
 
 
 def _normalize_iso_bound(value: str, end_of_day: bool = False) -> str:
@@ -704,7 +686,9 @@ def assemble_silver_dataframe(
         ]
         .rename(columns={"name": "station_name"})
         .drop_duplicates(subset=["sensor_id"], keep="first")
+        .copy()
     )
+    meta_subset["station_name"] = meta_subset["station_name"].astype(str).str.strip()
     meta_subset["sensor_id"] = meta_subset["sensor_id"].astype("int64")
 
     missing_sensors = sorted(set(pm_df["sensor_id"]) - set(meta_subset["sensor_id"]))

@@ -16,18 +16,10 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from src import load_config
+from src.utils import haversine_km_vectorized, resolve_config, to_utc_ns
 
-
-def _resolve_config(config: dict[str, Any] | str | Path) -> dict[str, Any]:
-    """Load YAML config from path or return existing dictionary."""
-    if isinstance(config, dict):
-        return config
-    return load_config(config)
-
-
-def _to_utc_ns(values: Any) -> pd.Series:
-    """Normalize timestamps strictly to datetime64[ns, UTC]."""
-    return pd.to_datetime(values, utc=True).astype("datetime64[ns, UTC]")
+_resolve_config = resolve_config
+_to_utc_ns = to_utc_ns
 
 
 def validate_track_a_features(feature_cols: list[str]) -> list[str]:
@@ -50,9 +42,7 @@ def validate_track_b_features(feature_cols: list[str]) -> list[str]:
         col
         for col in feature_cols
         if col in {"lat", "lon", "pm25_raw", "pm25_minus_cams"}
-        or col.startswith("pm25_lag_")
-        or col.startswith("pm25_roll_")
-        or col.startswith("pm25_x_")
+        or col.startswith(("pm25_lag_", "pm25_roll_", "pm25_x_"))
     ]
     if forbidden:
         raise ValueError(
@@ -69,15 +59,12 @@ def prepare_track_b_features(df: pd.DataFrame, config: dict[str, Any]) -> pd.Dat
     center_lon = float(region_cfg["center_lon"])
 
     if "lat" in out.columns and "lon" in out.columns:
-        lat_rad = np.deg2rad(out["lat"].to_numpy(dtype="float64"))
-        lon_rad = np.deg2rad(out["lon"].to_numpy(dtype="float64"))
-        c_lat_rad = np.deg2rad(center_lat)
-        c_lon_rad = np.deg2rad(center_lon)
-        d_lat = lat_rad - c_lat_rad
-        d_lon = lon_rad - c_lon_rad
-        a = np.sin(d_lat / 2.0) ** 2 + np.cos(c_lat_rad) * np.cos(lat_rad) * (np.sin(d_lon / 2.0) ** 2)
-        c = 2.0 * np.arctan2(np.sqrt(a), np.sqrt(np.maximum(0.0, 1.0 - a)))
-        out["dist_to_center_km"] = 6371.0088 * c
+        out["dist_to_center_km"] = haversine_km_vectorized(
+            out["lat"].to_numpy(dtype="float64"),
+            out["lon"].to_numpy(dtype="float64"),
+            center_lat,
+            center_lon,
+        )
 
     if "cams_pm2_5" in out.columns and "ref_idw_pm25" in out.columns:
         out["cams_minus_idw"] = out["cams_pm2_5"].astype("float64") - out["ref_idw_pm25"].astype("float64")
@@ -193,7 +180,7 @@ def compute_regression_metrics(
         mean_width = round(float(np.mean(hi - lo)), 3)
 
     return {
-        "n_samples": int(len(yt)),
+        "n_samples": len(yt),
         "mae": round(mae, 3),
         "rmse": round(rmse, 3),
         "r2": round(r2, 4) if r2 is not None else None,
@@ -260,7 +247,7 @@ def check_retrain_required(
             "window_days": int(window_days),
             "min_threshold": float(min_coverage),
             "max_threshold": float(max_coverage),
-            "n_latest_window": int(len(latest_slice)),
+            "n_latest_window": len(latest_slice),
         }
 
     retrain_flag = bool(latest_cov < min_coverage or latest_cov > max_coverage)
@@ -273,7 +260,7 @@ def check_retrain_required(
         "window_days": int(window_days),
         "min_threshold": float(min_coverage),
         "max_threshold": float(max_coverage),
-        "n_latest_window": int(len(latest_slice)),
+        "n_latest_window": len(latest_slice),
     }
 
 
@@ -362,11 +349,12 @@ class ConformalQuantileCalibrator:
             cal_split_df = cal_df.copy()
             if cal_split_df.empty:
                 raise ValueError("Calibration DataFrame cal_df must be non-empty.")
-            if "timestamp_utc" in fit_df.columns and "timestamp_utc" in cal_split_df.columns:
-                fit_max = _to_utc_ns(fit_df["timestamp_utc"]).max()
-                cal_min = _to_utc_ns(cal_split_df["timestamp_utc"]).min()
-                if not (fit_max < cal_min):
-                    raise AssertionError("Temporal leakage: fit_max >= cal_min.")
+            if (
+                "timestamp_utc" in fit_df.columns
+                and "timestamp_utc" in cal_split_df.columns
+                and not (_to_utc_ns(fit_df["timestamp_utc"]).max() < _to_utc_ns(cal_split_df["timestamp_utc"]).min())
+            ):
+                raise AssertionError("Temporal leakage: fit_max >= cal_min.")
 
         if fit_df.empty or cal_split_df.empty:
             raise ValueError("Both training and calibration partitions must be non-empty.")
@@ -464,7 +452,7 @@ class ConformalQuantileCalibrator:
         X = prep[self.feature_cols]
         contrib = model_mid.predict(X, pred_contrib=True)
 
-        shap_cols = list(self.feature_cols) + ["base_value"]
+        shap_cols = [*self.feature_cols, "base_value"]
         shap_df = pd.DataFrame(contrib, columns=shap_cols, index=df.index)
 
         gains = model_mid.booster_.feature_importance(importance_type="gain")
@@ -532,10 +520,7 @@ class ConformalQuantileCalibrator:
 
         if split_timestamp is not None:
             cutoff_ts = pd.Timestamp(split_timestamp)
-            if cutoff_ts.tzinfo is None:
-                cutoff_ts = cutoff_ts.tz_localize("UTC")
-            else:
-                cutoff_ts = cutoff_ts.tz_convert("UTC")
+            cutoff_ts = cutoff_ts.tz_localize("UTC") if cutoff_ts.tzinfo is None else cutoff_ts.tz_convert("UTC")
             ts = _to_utc_ns(df["timestamp_utc"])
             pre_test = df.loc[ts <= cutoff_ts].copy()
             test_df = df.loc[ts > cutoff_ts].copy()
@@ -899,11 +884,11 @@ def run_calibration_benchmark(config_path: str | Path = "config.yaml") -> dict[s
         "track_a": {
             "sensor_id": target_sid,
             "cohort": target_cohort,
-            "n_total_valid_rows": int(len(track_a_df)),
+            "n_total_valid_rows": len(track_a_df),
             "split_sizes": {
-                "train": int(len(train_a)),
-                "cal": int(len(cal_a)),
-                "test": int(len(test_a)),
+                "train": len(train_a),
+                "cal": len(cal_a),
+                "test": len(test_a),
             },
             "split_time_bounds": {
                 "train_max": train_a["timestamp_utc"].max().isoformat(),
@@ -923,7 +908,7 @@ def run_calibration_benchmark(config_path: str | Path = "config.yaml") -> dict[s
             "inference_batch_4800_ms": latency_a_ms,
         },
         "track_b": {
-            "n_total_healthy_reference_rows": int(len(track_b_df)),
+            "n_total_healthy_reference_rows": len(track_b_df),
             "n_stations": int(track_b_df["sensor_id"].nunique()),
             "production_conformal_q_hat": round(calibrator_b_prod.q_hat, 4),
             "loso_full": _evaluate_track_b_predictions(track_b_loso_preds),

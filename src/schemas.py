@@ -1,14 +1,14 @@
 """Pydantic data contracts and status enumerations for Hanoi Air AI."""
 
-from datetime import datetime, timedelta, timezone
-from enum import Enum
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from typing import Any, Literal
 
 import pandas as pd
 from pydantic import BaseModel, Field, field_validator
 
 
-class SensorStatus(str, Enum):
+class SensorStatus(StrEnum):
     """Operational and diagnostic status of an air quality sensor."""
 
     HEALTHY = "HEALTHY"
@@ -40,6 +40,15 @@ class StationMeta(BaseModel):
         description="Latest measurement timestamp in UTC.",
     )
 
+    @field_validator("name")
+    @classmethod
+    def strip_station_name(cls, value: str) -> str:
+        """Trim surrounding whitespace from station names."""
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Station name must not be empty or whitespace only.")
+        return cleaned
+
 
 class SilverHourlyRecord(BaseModel):
     """Data contract for a single hourly record in the Silver layer."""
@@ -69,13 +78,22 @@ class SilverHourlyRecord(BaseModel):
     cams_dust: float | None = None
     cams_aerosol_optical_depth: float | None = None
 
+    @field_validator("station_name")
+    @classmethod
+    def strip_record_station_name(cls, value: str) -> str:
+        """Trim surrounding whitespace from station names."""
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("station_name must not be empty or whitespace only.")
+        return cleaned
+
     @field_validator("timestamp_utc")
     @classmethod
     def ensure_utc_timezone_aware(cls, value: datetime) -> datetime:
         """Ensure timestamp_utc is timezone-aware and normalized to UTC."""
         if value.tzinfo is None or value.utcoffset() != timedelta(0):
             raise ValueError("timestamp_utc must be timezone-aware UTC (offset 0).")
-        return value.astimezone(timezone.utc)
+        return value.astimezone(UTC)
 
 
 def validate_silver_dataframe(
