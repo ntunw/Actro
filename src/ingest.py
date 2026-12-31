@@ -6,7 +6,7 @@ import os
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pandas as pd
 import requests
@@ -184,7 +184,7 @@ def audit_hanoi_openaq_stations(config_path: str | Path = "config.yaml") -> pd.D
                     continue
 
                 is_monitor = bool(loc.get("isMonitor", False))
-                station_type = "REFERENCE" if is_monitor else "LOW_COST"
+                station_type: Literal["REFERENCE", "LOW_COST"] = "REFERENCE" if is_monitor else "LOW_COST"
                 is_mobile = bool(loc.get("isMobile", False))
                 loc_first_utc = _extract_utc_timestamp(loc.get("datetimeFirst"))
                 loc_last_utc = _extract_utc_timestamp(loc.get("datetimeLast"))
@@ -210,8 +210,16 @@ def audit_hanoi_openaq_stations(config_path: str | Path = "config.yaml") -> pd.D
                         is_mobile=is_mobile,
                         lat=lat,
                         lon=lon,
-                        first_utc=sensor_first_utc,
-                        last_utc=sensor_last_utc,
+                        first_utc=(
+                            datetime.fromisoformat(sensor_first_utc.replace("Z", "+00:00"))
+                            if sensor_first_utc
+                            else None
+                        ),
+                        last_utc=(
+                            datetime.fromisoformat(sensor_last_utc.replace("Z", "+00:00"))
+                            if sensor_last_utc
+                            else None
+                        ),
                     )
                     validated_rows.append(station.model_dump())
 

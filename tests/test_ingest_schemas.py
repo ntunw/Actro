@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any, cast
 
 import pandas as pd
 import pytest
@@ -77,8 +78,8 @@ def test_station_meta_validation_success() -> None:
         is_mobile=False,
         lat=21.0285,
         lon=105.8542,
-        first_utc="2023-01-01T00:00:00Z",
-        last_utc="2024-01-01T00:00:00Z",
+        first_utc=datetime(2023, 1, 1, tzinfo=UTC),
+        last_utc=datetime(2024, 1, 1, tzinfo=UTC),
     )
     assert ref_station.station_type == "REFERENCE"
     assert ref_station.name == "Hanoi Reference Monitor"
@@ -259,7 +260,7 @@ def test_silver_utc_timezone_contract() -> None:
     non_utc_dt = datetime(2026, 2, 1, 12, 0, tzinfo=bangkok_tz)
     utc_dt = datetime(2026, 2, 1, 12, 0, tzinfo=UTC)
 
-    base_kwargs = {
+    base_kwargs: dict[str, Any] = {
         "sensor_id": 14581375,
         "location_id": 6123215,
         "station_name": " Dragon ",
@@ -388,7 +389,15 @@ def test_haversine_antipodal_and_backoff_retry_and_epoch_cap(monkeypatch: pytest
             return _DummyResp(200)
 
     sess = _DummySession()
-    resp = _request_with_backoff(sess, "https://example.com", {}, None, timeout=5, max_retries=2, backoff_base=1.0)
+    resp = _request_with_backoff(
+        cast(req.Session, sess),
+        "https://example.com",
+        {},
+        None,
+        timeout=5,
+        max_retries=2,
+        backoff_base=1.0,
+    )
     assert resp.status_code == 200
     assert sess.calls == 2
     assert len(sleeps) == 1
