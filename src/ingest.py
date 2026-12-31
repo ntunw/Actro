@@ -31,6 +31,7 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
         math.sin(d_phi / 2.0) ** 2
         + math.cos(phi1) * math.cos(phi2) * (math.sin(d_lambda / 2.0) ** 2)
     )
+    a = min(1.0, max(0.0, a))
     c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
     return _EARTH_RADIUS_KM * c
 
@@ -57,6 +58,19 @@ def _normalize_iso_bound(value: str, end_of_day: bool = False) -> str:
     return stripped
 
 
+def _parse_rate_limit_wait(header_val: str | None, fallback_seconds: float, max_wait: float = 60.0) -> float:
+    """Parse Retry-After / X-Ratelimit-Reset (delta or Unix epoch) and clamp to [1.0, max_wait]."""
+    if header_val is None:
+        return min(max_wait, max(1.0, fallback_seconds))
+    try:
+        numeric = float(header_val)
+    except ValueError:
+        return min(max_wait, max(1.0, fallback_seconds))
+    # Treat values > 1e9 as Unix epoch timestamps
+    delta = (numeric - time.time()) if numeric > 1_000_000_000 else numeric
+    return min(max_wait, max(1.0, delta + 1.0))
+
+
 def _request_with_backoff(
     session: requests.Session,
     url: str,
@@ -65,24 +79,34 @@ def _request_with_backoff(
     timeout: int,
     max_retries: int,
     backoff_base: float,
+    max_wait_seconds: float = 60.0,
 ) -> requests.Response:
-    """Perform HTTP GET with polite rate-limit handling and exponential backoff on 429/5xx."""
+    """Perform HTTP GET with polite rate-limit handling and exponential backoff on 429/5xx/network errors."""
+    retryable_exceptions = (
+        requests.exceptions.Timeout,
+        requests.exceptions.ConnectionError,
+        requests.exceptions.ChunkedEncodingError,
+    )
     for attempt in range(max_retries + 1):
-        response = session.get(url, params=params, headers=headers, timeout=timeout)
+        try:
+            response = session.get(url, params=params, headers=headers, timeout=timeout)
+        except retryable_exceptions:
+            if attempt >= max_retries:
+                raise
+            wait_seconds = min(max_wait_seconds, max(1.0, backoff_base * (2 ** attempt)))
+            time.sleep(wait_seconds)
+            continue
 
         if response.status_code == 429 or 500 <= response.status_code < 600:
             if attempt >= max_retries:
                 response.raise_for_status()
 
             retry_after = response.headers.get("Retry-After") or response.headers.get("X-Ratelimit-Reset")
-            if retry_after is not None:
-                try:
-                    wait_seconds = max(1.0, float(retry_after) + 1.0)
-                except ValueError:
-                    wait_seconds = backoff_base * (2 ** attempt)
-            else:
-                wait_seconds = backoff_base * (2 ** attempt)
-
+            wait_seconds = _parse_rate_limit_wait(
+                retry_after,
+                fallback_seconds=backoff_base * (2 ** attempt),
+                max_wait=max_wait_seconds,
+            )
             time.sleep(wait_seconds)
             continue
 
@@ -93,8 +117,11 @@ def _request_with_backoff(
             try:
                 remaining = int(remaining_hdr)
                 if remaining <= 1:
-                    reset_hdr = response.headers.get("X-Ratelimit-Reset", "5")
-                    wait_seconds = max(1.0, float(reset_hdr) + 0.5)
+                    wait_seconds = _parse_rate_limit_wait(
+                        response.headers.get("X-Ratelimit-Reset"),
+                        fallback_seconds=5.0,
+                        max_wait=max_wait_seconds,
+                    )
                     time.sleep(wait_seconds)
             except ValueError:
                 pass

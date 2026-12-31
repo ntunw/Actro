@@ -162,11 +162,18 @@ class SensorFaultEngine:
 
         for (_, _), grp in work.groupby(["cohort", "sensor_id"], sort=False):
             idx = grp.index
-            ts = grp["timestamp_utc"]
-            grid = pd.date_range(ts.min(), ts.max(), freq="1h", tz="UTC").astype("datetime64[ns, UTC]")
+            ts_hour = grp["timestamp_utc"].dt.floor("h")
+            grid = pd.date_range(ts_hour.min(), ts_hour.max(), freq="1h", tz="UTC").astype(
+                "datetime64[ns, UTC]"
+            )
 
             valid_vals = grp["pm25_raw"].where(~is_offline.loc[idx])
-            s_pm = pd.Series(valid_vals.to_numpy(), index=ts).reindex(grid)
+            s_pm = (
+                pd.Series(valid_vals.to_numpy(dtype="float64"), index=ts_hour)
+                .groupby(level=0)
+                .last()
+                .reindex(grid)
+            )
 
             is_new_run = s_pm.isna() | s_pm.shift(1).isna() | (s_pm.diff().abs() > flatline_eps)
             run_id = is_new_run.cumsum()
@@ -176,13 +183,13 @@ class SensorFaultEngine:
             else:
                 run_len = s_pm.groupby(run_id).transform("size")
                 flat_grid = s_pm.notna() & (run_len >= flatline_min_hours)
-            is_flatline[idx] = flat_grid.reindex(ts).fillna(False).to_numpy()
+            is_flatline[idx] = flat_grid.reindex(ts_hour).fillna(False).to_numpy()
 
             prev_1h = s_pm.shift(1)
             jump_grid = s_pm.notna() & (
                 ((s_pm - prev_1h) >= spike_jump_ugm3) | (s_pm >= spike_abs_high_ugm3)
             )
-            is_jump_or_extreme[idx] = jump_grid.reindex(ts).fillna(False).to_numpy()
+            is_jump_or_extreme[idx] = jump_grid.reindex(ts_hour).fillna(False).to_numpy()
 
         active_ok_mask = (~is_offline.to_numpy()) & (~is_flatline)
 
@@ -271,7 +278,10 @@ class SensorFaultEngine:
             idx = grp.index
             sid_int = int(sid)
             ts = grp["timestamp_utc"]
-            grid = pd.date_range(ts.min(), ts.max(), freq="1h", tz="UTC").astype("datetime64[ns, UTC]")
+            ts_hour = ts.dt.floor("h")
+            grid = pd.date_range(ts_hour.min(), ts_hour.max(), freq="1h", tz="UTC").astype(
+                "datetime64[ns, UTC]"
+            )
 
             if has_coords:
                 ref_neighbors = [
@@ -296,14 +306,24 @@ class SensorFaultEngine:
                 ref_med_vals = np.where(np.isnan(ref_med_vals), cams_vals, ref_med_vals)
 
             valid_local = valid_for_drift_mask[idx]
-            s_clean = pd.Series(
-                np.where(valid_local, grp["pm25_raw"].to_numpy(dtype="float64"), np.nan),
-                index=ts,
-            ).reindex(grid)
-            ref_aligned = pd.Series(
-                np.where(valid_local, ref_med_vals, np.nan),
-                index=ts,
-            ).reindex(grid)
+            s_clean = (
+                pd.Series(
+                    np.where(valid_local, grp["pm25_raw"].to_numpy(dtype="float64"), np.nan),
+                    index=ts_hour,
+                )
+                .groupby(level=0)
+                .last()
+                .reindex(grid)
+            )
+            ref_aligned = (
+                pd.Series(
+                    np.where(valid_local, ref_med_vals, np.nan),
+                    index=ts_hour,
+                )
+                .groupby(level=0)
+                .last()
+                .reindex(grid)
+            )
 
             # Align reference strictly to timestamps where target sensor also has valid obs
             ref_aligned = ref_aligned.where(s_clean.notna())
@@ -325,7 +345,7 @@ class SensorFaultEngine:
                 & (rel_bias >= drift_rel_bias_threshold)
                 & (abs_bias >= drift_abs_bias_ugm3)
             )
-            is_drift[idx] = drift_grid.reindex(ts).fillna(False).to_numpy()
+            is_drift[idx] = drift_grid.reindex(ts_hour).fillna(False).to_numpy()
 
         # Assign final 5-state status & explanation strictly in priority order
         status_arr = np.full(len(work), SensorStatus.HEALTHY.value, dtype=object)

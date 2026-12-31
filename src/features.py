@@ -104,6 +104,18 @@ def build_physical_features(
     work["is_weekend"] = (local_dt.dt.day_of_week >= 5).astype("int8")
 
     # 3. Causal time-series features on continuous 1-hour grid per (cohort, sensor_id)
+    # Mask hard hardware faults (OFFLINE, FAULT_FLATLINE, FAULT_SPIKE) to NaN before lag/rolling
+    # while intentionally keeping SUSPECT_DRIFT so Track A learns drift correction.
+    hard_fault_statuses = {
+        SensorStatus.OFFLINE.value,
+        SensorStatus.FAULT_FLATLINE.value,
+        SensorStatus.FAULT_SPIKE.value,
+    }
+    is_hard_fault = work["sensor_status"].isin(hard_fault_statuses)
+    if "is_valid_hardware" in work.columns:
+        is_hard_fault = is_hard_fault | (~work["is_valid_hardware"].astype(bool))
+    pm_for_ts = work["pm25_raw"].astype("float64").where(~is_hard_fault, np.nan)
+
     ts_cols_to_init = (
         ["rh_delta_1h", "rh_delta_3h", "temp_delta_3h"]
         + [f"pm25_lag_{h}h" for h in lag_hours]
@@ -115,27 +127,44 @@ def build_physical_features(
 
     for (_, _), grp in work.groupby(["cohort", "sensor_id"], sort=False):
         idx = grp.index
-        ts = grp["timestamp_utc"]
-        grid = pd.date_range(ts.min(), ts.max(), freq="1h", tz="UTC").astype("datetime64[ns, UTC]")
+        ts_hour = grp["timestamp_utc"].dt.floor("h")
+        grid = pd.date_range(ts_hour.min(), ts_hour.max(), freq="1h", tz="UTC").astype(
+            "datetime64[ns, UTC]"
+        )
 
-        pm_grid = pd.Series(grp["pm25_raw"].to_numpy(dtype="float64"), index=ts).reindex(grid)
-        rh_grid = pd.Series(grp["relative_humidity_2m"].to_numpy(dtype="float64"), index=ts).reindex(grid)
-        temp_grid = pd.Series(grp["temperature_2m"].to_numpy(dtype="float64"), index=ts).reindex(grid)
+        pm_grid = (
+            pd.Series(pm_for_ts.loc[idx].to_numpy(dtype="float64"), index=ts_hour)
+            .groupby(level=0)
+            .last()
+            .reindex(grid)
+        )
+        rh_grid = (
+            pd.Series(grp["relative_humidity_2m"].to_numpy(dtype="float64"), index=ts_hour)
+            .groupby(level=0)
+            .last()
+            .reindex(grid)
+        )
+        temp_grid = (
+            pd.Series(grp["temperature_2m"].to_numpy(dtype="float64"), index=ts_hour)
+            .groupby(level=0)
+            .last()
+            .reindex(grid)
+        )
 
-        work.loc[idx, "rh_delta_1h"] = (rh_grid - rh_grid.shift(1)).reindex(ts).to_numpy()
-        work.loc[idx, "rh_delta_3h"] = (rh_grid - rh_grid.shift(3)).reindex(ts).to_numpy()
-        work.loc[idx, "temp_delta_3h"] = (temp_grid - temp_grid.shift(3)).reindex(ts).to_numpy()
+        work.loc[idx, "rh_delta_1h"] = (rh_grid - rh_grid.shift(1)).reindex(ts_hour).to_numpy()
+        work.loc[idx, "rh_delta_3h"] = (rh_grid - rh_grid.shift(3)).reindex(ts_hour).to_numpy()
+        work.loc[idx, "temp_delta_3h"] = (temp_grid - temp_grid.shift(3)).reindex(ts_hour).to_numpy()
 
         for h in lag_hours:
-            work.loc[idx, f"pm25_lag_{h}h"] = pm_grid.shift(h).reindex(ts).to_numpy()
+            work.loc[idx, f"pm25_lag_{h}h"] = pm_grid.shift(h).reindex(ts_hour).to_numpy()
 
         pm_past = pm_grid.shift(1)
         for w in rolling_windows:
             work.loc[idx, f"pm25_roll_mean_{w}h"] = (
-                pm_past.rolling(window=w, min_periods=1).mean().reindex(ts).to_numpy()
+                pm_past.rolling(window=w, min_periods=1).mean().reindex(ts_hour).to_numpy()
             )
         work.loc[idx, "pm25_roll_std_6h"] = (
-            pm_past.rolling(window=6, min_periods=2).std().reindex(ts).to_numpy()
+            pm_past.rolling(window=6, min_periods=2).std().reindex(ts_hour).to_numpy()
         )
 
     # 4. Regional background CAMS features

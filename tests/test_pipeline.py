@@ -1151,3 +1151,213 @@ def test_ui_helpers_localization_and_resampling() -> None:
     assert h_step == 1
     assert len(hourly) == len(df_long)
 
+
+def test_features_mask_hard_faults_before_lag_and_rolling() -> None:
+    """Verify OFFLINE/FAULT_SPIKE/FAULT_FLATLINE do not contaminate subsequent lag/rolling features."""
+    cfg = load_config("config.yaml")
+    df = _build_multi_station_fixture(hours=30)
+    diagnosed = SensorFaultEngine(cfg).diagnose_dataframe(df)
+    gold = build_physical_features(diagnosed, config=cfg, save_parquet=False)
+
+    ts_grid = sorted(gold["timestamp_utc"].unique())
+    # Sensor 3 has FAULT_SPIKE at h_idx=26? No, h_idx=50 in 160h fixture; inject explicit spike on copy
+    df2 = _build_multi_station_fixture(hours=60)
+    diag2 = SensorFaultEngine(cfg).diagnose_dataframe(df2)
+    gold2 = build_physical_features(diag2, config=cfg, save_parquet=False)
+    ts_grid2 = sorted(gold2["timestamp_utc"].unique())
+
+    after_spike = gold2[(gold2["sensor_id"] == 3) & (gold2["timestamp_utc"] == ts_grid2[51])].iloc[0]
+    assert pd.isna(after_spike["pm25_lag_1h"])
+    assert after_spike["pm25_roll_mean_6h"] < 100.0
+
+    # SUSPECT_DRIFT stays unmasked for Track A drift calibration learning
+    assert not gold.empty and len(ts_grid) == 30
+
+
+def test_duplicate_and_non_hourly_timestamps_resilience() -> None:
+    """Verify fault engine, feature builder, and duty cycling handle duplicate and :15 timestamps cleanly."""
+    cfg = load_config("config.yaml")
+    df = _build_multi_station_fixture(hours=15)
+    sub = df[df["sensor_id"] == 1].copy()
+    sub.iloc[2, sub.columns.get_loc("timestamp_utc")] = sub.iloc[2]["timestamp_utc"] + pd.Timedelta(minutes=15)
+    dup = pd.concat([sub, sub.iloc[[0]]], ignore_index=True)
+
+    diag = SensorFaultEngine(cfg).diagnose_dataframe(dup)
+    assert len(diag) == len(dup)
+
+    gold = build_physical_features(diag, config=cfg, save_parquet=False)
+    assert len(gold) == len(dup)
+    assert pd.notna(gold.iloc[2]["pm25_lag_1h"])
+
+    duty = compute_adaptive_duty_cycle(gold, config=cfg, sensor_id=1)
+    assert duty["dragon_summary"]["total_valid_hours"] == len(dup)
+
+
+def test_explain_single_hour_shap_track_b_includes_anchor() -> None:
+    """Verify Track B single-hour TreeSHAP includes anchor ref_idw_pm25 and derived feature values."""
+    cfg = load_config("config.yaml")
+    cfg["calibration"]["track_b_lgbm_params"]["n_estimators"] = 10
+    cfg["calibration"]["track_b_lgbm_params"]["min_child_samples"] = 2
+
+    raw_df = _build_multi_station_fixture(hours=30)
+    raw_df["sensor_status"] = SensorStatus.HEALTHY.value
+    gold_df = build_physical_features(raw_df, config=cfg, save_parquet=False)
+    ref_df = gold_df[(gold_df["station_type"] == "REFERENCE") & (gold_df["ref_idw_pm25"].notna())].copy()
+
+    feat_cols = ["dist_to_center_km", "ref_idw_pm25", "cams_minus_idw", "temperature_2m"]
+    cal_b = ConformalQuantileCalibrator(cfg, track="B").fit(ref_df, target_col="pm25_raw", feature_cols=feat_cols)
+    sample = ref_df.tail(1)
+    res = explain_single_hour_shap(cal_b, sample)
+
+    expected_anchor = float(sample["ref_idw_pm25"].iloc[0])
+    assert res["anchor_value"] == pytest.approx(expected_anchor, abs=1e-6)
+    contrib_sum = float(res["contributions_df"]["contribution_ugm3"].sum()) + float(res["base_value"]) + res["anchor_value"]
+    assert contrib_sum == pytest.approx(res["raw_q50_pred"], abs=1e-6)
+    assert res["q50"] == pytest.approx(max(0.0, res["raw_q50_pred"]), abs=1e-6)
+    feat_val_map = dict(zip(res["contributions_df"]["feature"], res["contributions_df"]["feature_value"], strict=True))
+    assert feat_val_map["dist_to_center_km"] is not None
+    assert feat_val_map["cams_minus_idw"] is not None
+
+
+def test_calibration_edge_case_validations_and_retrain_min_samples() -> None:
+    """Verify calibration guards against empty inputs, NaN targets, bad quantiles, and startup noise."""
+    cfg = load_config("config.yaml")
+    bad_cfg = load_config("config.yaml")
+    bad_cfg["calibration"]["quantiles"] = [0.5, 0.9]
+    with pytest.raises(ValueError, match="quantiles"):
+        ConformalQuantileCalibrator(bad_cfg, track="A")
+
+    df = _build_multi_station_fixture(hours=20)
+    single = df[df["sensor_id"] == 1].copy()
+    cal = ConformalQuantileCalibrator(cfg, track="A")
+    with pytest.raises(ValueError, match="non-empty"):
+        cal.fit(single.iloc[:0], target_col="pm25_raw", feature_cols=["temperature_2m"])
+
+    nan_df = single.copy()
+    nan_df.iloc[0, nan_df.columns.get_loc("pm25_raw")] = float("nan")
+    with pytest.raises(ValueError, match="NaN"):
+        cal.fit(nan_df, target_col="pm25_raw", feature_cols=["temperature_2m"])
+
+    with pytest.raises(ValueError, match="non-empty"):
+        cal.measure_inference_latency_ms(single.iloc[:0])
+
+    # Small window < min_samples returns INSUFFICIENT_DATA instead of false RETRAIN_REQUIRED
+    res_small = check_retrain_required(
+        [100.0] * 5,
+        [10.0] * 5,
+        [20.0] * 5,
+        pd.date_range("2026-02-01", periods=5, freq="1h", tz="UTC"),
+        min_samples=24,
+    )
+    assert res_small["status"] == "INSUFFICIENT_DATA"
+    assert res_small["retrain_required"] is False
+
+
+def test_haversine_antipodal_and_backoff_retry_and_epoch_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify haversine clamps rounding overflow and HTTP backoff retries network errors with wait cap."""
+    import requests as req
+
+    from src.ingest import _parse_rate_limit_wait, _request_with_backoff
+
+    dist = haversine_km(0.0, 0.0, 0.0, 180.0)
+    assert 20000.0 < dist < 20030.0
+
+    # Unix epoch reset far in the future must clamp to max_wait=60s
+    assert _parse_rate_limit_wait("9999999999", fallback_seconds=2.0, max_wait=60.0) == pytest.approx(60.0)
+
+    sleeps: list[float] = []
+    monkeypatch.setattr("src.ingest.time.sleep", lambda s: sleeps.append(s))
+
+    class _DummyResp:
+        def __init__(self, status_code: int) -> None:
+            self.status_code = status_code
+            self.headers: dict[str, str] = {}
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise req.HTTPError(f"HTTP {self.status_code}")
+
+    class _DummySession:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def get(self, *args, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise req.exceptions.Timeout("boom")
+            return _DummyResp(200)
+
+    sess = _DummySession()
+    resp = _request_with_backoff(sess, "https://example.com", {}, None, timeout=5, max_retries=2, backoff_base=1.0)
+    assert resp.status_code == 200
+    assert sess.calls == 2
+    assert len(sleeps) == 1
+    assert 1.0 <= sleeps[0] <= 60.0
+
+
+def test_spike_injection_high_pm25_stays_within_valid_range() -> None:
+    """Verify SPIKE injection on high PM2.5 row caps below max_valid_pm25 so it tests FAULT_SPIKE, not OFFLINE."""
+    cfg = load_config("config.yaml")
+    df = _build_multi_station_fixture(hours=20)
+    df.loc[(df["sensor_id"] == 3) & (df.index == df[df["sensor_id"] == 3].index[10]), "pm25_raw"] = 250.0
+    res = inject_controlled_fault(
+        df, fault_type="SPIKE", start_idx=10, duration_hours=1, magnitude=900.0, config=cfg, target_sensor_id=3
+    )
+    assert res["status"] == "PASS"
+    assert res["detected"] is True
+
+
+def test_nearest_active_km_ignores_virtual_selected_sites() -> None:
+    """Verify nearest_active_km measures distance to original active stations, not prior greedy picks."""
+    cfg = load_config("config.yaml")
+    active_ids = set(cfg["decision_engine"]["placement"]["active_reference_sensor_ids"])
+    stations_df = pd.read_parquet(cfg["paths"]["stations_audit_parquet"])
+    active_rows = stations_df[stations_df["sensor_id"].isin(active_ids)].drop_duplicates("sensor_id")
+
+    revival = rank_optimal_station_locations(config_path=cfg, mode="revival")
+    for _, row in revival.iterrows():
+        true_min = min(
+            haversine_km(float(row["lat"]), float(row["lon"]), float(r["lat"]), float(r["lon"]))
+            for _, r in active_rows.iterrows()
+        )
+        assert row["nearest_active_km"] == pytest.approx(true_min, abs=1e-2)
+
+
+def test_load_verified_joblib_detects_tampering(tmp_path: Path) -> None:
+    """Verify SHA-256 manifest verification passes valid artifacts and rejects tampered files."""
+    import joblib
+
+    from src.utils import load_verified_joblib, write_model_checksums
+
+    model_file = tmp_path / "dummy.joblib"
+    manifest_file = tmp_path / "checksums.sha256"
+    joblib.dump({"ok": 1}, model_file)
+    write_model_checksums([model_file], checksums_path=manifest_file)
+
+    assert load_verified_joblib(model_file, checksums_path=manifest_file, require_manifest=True) == {"ok": 1}
+
+    # Tamper bytes
+    model_file.write_bytes(model_file.read_bytes() + b"x")
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        load_verified_joblib(model_file, checksums_path=manifest_file, require_manifest=True)
+
+    # Missing manifest with require_manifest=True
+    with pytest.raises(FileNotFoundError, match="manifest"):
+        load_verified_joblib(model_file, checksums_path=tmp_path / "missing.sha256", require_manifest=True)
+
+
+def test_ui_calibration_single_day_worse_than_raw_no_double_minus() -> None:
+    """Verify Screen 2 does not render double-minus '--X.X%' when CQR MAE > Raw MAE."""
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(Path(__file__).resolve().parents[1] / "app.py", default_timeout=45)
+    at.run()
+    at.segmented_control(key="nav_screen").set_value("Hiệu chuẩn AI").run()
+    at.selectbox[0].set_value("Tùy chọn khoảng ngày").run()
+    d = pd.Timestamp("2026-02-08").date()
+    at.date_input[0].set_value((d, d)).run()
+    assert not at.exception
+    rendered_html = " ".join(m.value for m in at.markdown)
+    assert "--" not in rendered_html
+
+

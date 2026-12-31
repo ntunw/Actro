@@ -157,15 +157,40 @@ def cached_rank_placement(
     return ranked_df
 
 
-def _render_top_bar(artifacts: dict[str, Any]) -> str:
-    """Render compact SaaS Top Bar with status pills and horizontal 5-screen pill navigation."""
+@st.cache_data(show_spinner=False)
+def cached_single_hour_shap(selected_ts_iso: str, config_path: str = "config.yaml") -> dict[str, Any]:
+    """Cache single-hour Track A TreeSHAP explanation keyed by timestamp."""
+    artifacts = load_cached_artifacts(config_path)
+    models = load_cached_models(config_path)
     cfg = artifacts["config"]
     gold_df = artifacts["gold_df"]
+    target_sid = int(cfg["calibration"]["target_sensor_id"])
+    target_cohort = str(cfg["calibration"]["target_cohort"])
+    target_ts = pd.Timestamp(selected_ts_iso)
+    if target_ts.tzinfo is None:
+        target_ts = target_ts.tz_localize("UTC")
+    else:
+        target_ts = target_ts.tz_convert("UTC")
+    row_gold = gold_df.loc[
+        (gold_df["sensor_id"] == target_sid)
+        & (gold_df["cohort"] == target_cohort)
+        & (gold_df["timestamp_utc"] == target_ts)
+    ].iloc[[0]]
+    return explain_single_hour_shap(models["track_a"], row_gold)
+
+
+@st.cache_data(show_spinner=False)
+def cached_retrain_status(config_path: str = "config.yaml") -> dict[str, Any]:
+    """Cache holdout retrain monitoring check for the global Top Bar."""
+    artifacts = load_cached_artifacts(config_path)
+    report_mon = artifacts["benchmark_report"].get("track_a", {}).get("retrain_monitor_holdout")
+    if isinstance(report_mon, dict) and "retrain_required" in report_mon:
+        return report_mon
+    cfg = artifacts["config"]
     preds_a = artifacts["preds_a"]
     mon_cfg = cfg["calibration"]["retrain_monitor"]
-
     holdout_preds = preds_a.loc[preds_a["split_type"] == "holdout"].sort_values("timestamp_utc")
-    monitor_res = check_retrain_required(
+    return check_retrain_required(
         y_true=holdout_preds["y_true"],
         q10=holdout_preds["q10"],
         q90=holdout_preds["q90"],
@@ -175,7 +200,13 @@ def _render_top_bar(artifacts: dict[str, Any]) -> str:
         max_coverage=float(mon_cfg["max_coverage"]),
     )
 
-    latest_cov = monitor_res["latest_window_coverage"] * 100.0
+
+def _render_top_bar(artifacts: dict[str, Any]) -> str:
+    """Render compact SaaS Top Bar with status pills and horizontal 5-screen pill navigation."""
+    gold_df = artifacts["gold_df"]
+    monitor_res = cached_retrain_status("config.yaml")
+
+    latest_cov = float(monitor_res["latest_window_coverage"]) * 100.0
     hours_label = f"{len(gold_df):,}".replace(",", ".") + " giờ dữ liệu thật"
     if monitor_res["retrain_required"]:
         status_badge = f'<span class="exec-pill-warn">CẦN HUẤN LUYỆN LẠI · {latest_cov:.1f}%</span>'
@@ -221,14 +252,16 @@ def _render_screen_overview(artifacts: dict[str, Any]) -> None:
     st.subheader("Tổng quan Mạng lưới Quan trắc Hà Nội")
     st.caption("Hiệu quả hiệu chuẩn AI mùa nồm ẩm, sức khỏe trạm thực địa và tối ưu đầu tư hạ tầng.")
 
-    active_ref_ids = set(int(s) for s in cfg["decision_engine"]["placement"]["active_reference_sensor_ids"])
-    cohort_active_df = fault_summary.loc[fault_summary["cohort"] == "cohort_active_2025_2026"].copy()
+    target_cohort = str(cfg["calibration"]["target_cohort"])
+    active_ref_ids = {int(s) for s in cfg["decision_engine"]["placement"]["active_reference_sensor_ids"]}
+    cohort_active_df = fault_summary.loc[fault_summary["cohort"] == target_cohort].copy()
     total_ref_stations = int((stations_audit["station_type"] == "REFERENCE").sum())
 
     wf_rh = report["track_a"]["walk_forward_high_rh"]
     raw_rh_mae = float(wf_rh["raw_sensor"]["mae"])
     cqr_rh_mae = float(wf_rh["conformal_lgbm"]["mae"])
     rh_mae_drop_pct = (raw_rh_mae - cqr_rh_mae) / raw_rh_mae * 100.0
+    raw_rh_bias = float(wf_rh["raw_sensor"]["bias"])
 
     loso_cqr = report["track_b"]["loso_full"]["conformal_lgbm"]
     roi_base = duty_sim["roi_25_nodes_5_anchors"]
@@ -259,16 +292,17 @@ def _render_screen_overview(artifacts: dict[str, Any]) -> None:
         render_kpi_card(
             "Tiết kiệm Ngân sách 3 Năm",
             f"{float(roi_base['savings_pct']):.1f}%",
-            f"Tiết kiệm ${float(roi_base['savings_usd']):,.0f} (Mạng 25 trạm)",
+            f"Tiết kiệm ${float(roi_base['savings_usd']):,.0f} (Mạng {int(roi_base['n_target_nodes'])} trạm)",
             "positive",
         )
 
     col_map, col_right = st.columns([1.25, 1.0])
 
-    # Build lightweight spatial map on Carto Positron
+    # Build lightweight spatial map on Carto Positron (prioritize target_cohort explicitly)
     active_cohort_ids = set(cohort_active_df["sensor_id"].astype(int))
     score_lookup = (
-        fault_summary.sort_values(["cohort", "sensor_id"])
+        fault_summary.assign(_is_target=fault_summary["cohort"] == target_cohort)
+        .sort_values(["_is_target", "cohort", "sensor_id"], ascending=[False, True, True])
         .drop_duplicates(subset=["sensor_id"], keep="first")
         .loc[:, ["sensor_id", "health_score"]]
     )
@@ -362,14 +396,21 @@ def _render_screen_overview(artifacts: dict[str, Any]) -> None:
             },
         )
 
+        expansion_names = ", ".join(
+            html.escape(str(item["name"]))
+            for item in artifacts["placement_plan"].get("expansion_plan_top5", [])[:4]
+        )
+        n_anchors_base = int(roi_base["n_reference_anchors"])
+        n_lc_base = int(roi_base["n_low_cost_nodes"])
+        rh_thresh = float(cfg["quality_control"]["high_humidity_threshold"])
         st.markdown(
-            """
+            f"""
             <div class="exec-callout">
                 <strong>Kết luận Thực địa Chính:</strong>
                 <ul style="margin: 6px 0 0 18px; padding: 0;">
-                    <li>Mùa nồm ẩm (RH ≥ 85%) thổi phồng cảm biến giá rẻ lên <b>+17,2 µg/m³</b>; mô hình AI Conformal cắt giảm <b>51,0%</b> sai số tuyệt đối.</li>
-                    <li>Mạng chuẩn hiện chỉ còn <b>4 trạm</b> chạy xuyên suốt cuối 2026, tạo vùng mù bất định tại Đông Anh, Long Biên, Hoàng Mai, Hà Đông.</li>
-                    <li>Phối hợp 5 trạm chuẩn neo + 20 cảm biến AI tiết kiệm <b>79,3%</b> chi phí đầu tư & vận hành trong 3 năm.</li>
+                    <li>Mùa nồm ẩm (RH ≥ {rh_thresh:.0f}%) thổi phồng cảm biến giá rẻ lên <b>{raw_rh_bias:+.1f} µg/m³</b>; mô hình AI Conformal cắt giảm <b>{rh_mae_drop_pct:.1f}%</b> sai số tuyệt đối.</li>
+                    <li>Mạng chuẩn hiện chỉ còn <b>{len(active_ref_ids)} trạm</b> chạy xuyên suốt cuối 2026, tạo vùng mù bất định tại {expansion_names}.</li>
+                    <li>Phối hợp {n_anchors_base} trạm chuẩn neo + {n_lc_base} cảm biến AI tiết kiệm <b>{float(roi_base['savings_pct']):.1f}%</b> chi phí đầu tư &amp; vận hành trong {int(roi_base['horizon_years'])} năm.</li>
                 </ul>
             </div>
             """,
@@ -465,11 +506,23 @@ def _render_screen_calibration(artifacts: dict[str, Any], models: dict[str, Any]
             "negative",
         )
     with m2:
+        if raw_mae and cqr_mae is not None:
+            mae_delta_text = (
+                f"-{mae_drop_pct:.1f}% sai số"
+                if mae_drop_pct >= 0
+                else f"+{abs(mae_drop_pct):.1f}% sai số"
+            )
+            mae_delta_type: Literal["positive", "negative"] = (
+                "positive" if mae_drop_pct >= 0 else "negative"
+            )
+        else:
+            mae_delta_text = ""
+            mae_delta_type = "positive"
         render_kpi_card(
             "Sai số AI Hiệu chuẩn (CQR)",
             f"{cqr_mae:.2f} µg/m³" if cqr_mae is not None else "N/A",
-            f"-{mae_drop_pct:.1f}% sai số" if raw_mae else "",
-            "positive",
+            mae_delta_text,
+            mae_delta_type,
         )
     with m3:
         render_kpi_card(
@@ -596,7 +649,8 @@ def _render_screen_calibration(artifacts: dict[str, Any], models: dict[str, Any]
             format_func=lambda t: t.strftime("%d/%m/%Y %H:%M UTC"),
         )
         row_gold = dragon_gold.loc[dragon_gold["timestamp_utc"] == selected_ts].iloc[[0]]
-        shap_res = explain_single_hour_shap(track_a_model, row_gold)
+        shap_res = cached_single_hour_shap(selected_ts.isoformat(), "config.yaml")
+        _ = track_a_model
 
         raw_val = float(row_gold["pm25_raw"].iloc[0])
         ref_val = float(row_gold["ref_idw_pm25"].iloc[0]) if ("ref_idw_pm25" in row_gold.columns and pd.notna(row_gold["ref_idw_pm25"].iloc[0])) else None
@@ -849,12 +903,19 @@ def _render_screen_decision(artifacts: dict[str, Any]) -> None:
             )
             w_p = round(1.0 - w_u, 2)
             st.caption(f"Trọng số Mật độ Dân cư tự động: **{w_p:.2f}** (tổng = 1.00)")
+            min_spacing_km = float(cfg["decision_engine"]["placement"]["min_spacing_km"])
+            is_expansion_mode = "Mở rộng" in mode_choice
+            spacing_rule_html = (
+                f"• Ràng buộc khoảng cách tối thiểu ≥ {min_spacing_km:.1f} km so với <b>cả trạm chuẩn hiện hữu và điểm vừa chọn</b>."
+                if is_expansion_mode
+                else f"• Ràng buộc khoảng cách tối thiểu ≥ {min_spacing_km:.1f} km <b>giữa các trạm cũ được chọn phục hồi</b> (giữ nguyên tọa độ trạm lịch sử)."
+            )
             st.markdown(
-                """
+                f"""
                 <div class="exec-callout" style="margin-top: 8px;">
                     <strong>Nguyên tắc Chọn vị trí:</strong><br/>
                     • Tính độ bất định không gian Conformal [q10–q90].<br/>
-                    • Ràng buộc khoảng cách tối thiểu ≥ 3,0 km so với trạm hiện hữu và điểm vừa chọn.<br/>
+                    {spacing_rule_html}<br/>
                     • Tránh mặt nước sông Hồng và Hồ Tây.
                 </div>
                 """,
@@ -862,7 +923,7 @@ def _render_screen_decision(artifacts: dict[str, Any]) -> None:
             )
 
         mode_key: Literal["revival", "expansion"] = (
-            "expansion" if "Mở rộng" in mode_choice else "revival"
+            "expansion" if is_expansion_mode else "revival"
         )
         ranked_df = cached_rank_placement(mode_key=mode_key, w_u=float(w_u), w_p=float(w_p))
 
@@ -876,7 +937,7 @@ def _render_screen_decision(artifacts: dict[str, Any]) -> None:
                 lon=active_map["lon"],
                 mode="markers",
                 marker=dict(size=13, color=COLOR_REF),
-                name="Trạm chuẩn đang chạy (4 trạm)",
+                name=f"Trạm chuẩn đang chạy ({len(active_map)} trạm)",
                 text=[
                     f"<b>{html.escape(str(r['name']))}</b><br>Trạm chuẩn neo hiện hữu"
                     for _, r in active_map.iterrows()
@@ -884,23 +945,24 @@ def _render_screen_decision(artifacts: dict[str, Any]) -> None:
                 hoverinfo="text",
             )
         )
-        fig_plan.add_trace(
-            go.Scattermap(
-                lat=ranked_df["lat"],
-                lon=ranked_df["lon"],
-                mode="markers+text",
-                marker=dict(size=20, color=COLOR_RAW),
-                text=[f"  #{int(r['rank'])} {r['name']}" for _, r in ranked_df.iterrows()],
-                textposition="middle right",
-                textfont=dict(color=COLOR_REF, size=12, family="sans-serif"),
-                name="Top 5 Vị trí Đề xuất",
-                hovertext=[
-                    f"<b>Hạng #{int(r['rank'])}: {html.escape(str(r['name']))}</b><br>Độ bất định TB: {float(r['mean_uncertainty_width']):.1f} µg/m³<br>Cách trạm chuẩn: {float(r['nearest_active_km']):.1f} km<br>Điểm ưu tiên: {float(r['priority_score']):.2f}"
-                    for _, r in ranked_df.iterrows()
-                ],
-                hoverinfo="text",
+        if not ranked_df.empty:
+            fig_plan.add_trace(
+                go.Scattermap(
+                    lat=ranked_df["lat"],
+                    lon=ranked_df["lon"],
+                    mode="markers+text",
+                    marker=dict(size=20, color=COLOR_RAW),
+                    text=[f"  #{int(r['rank'])} {r['name']}" for _, r in ranked_df.iterrows()],
+                    textposition="middle right",
+                    textfont=dict(color=COLOR_REF, size=12, family="sans-serif"),
+                    name="Top 5 Vị trí Đề xuất",
+                    hovertext=[
+                        f"<b>Hạng #{int(r['rank'])}: {html.escape(str(r['name']))}</b><br>Độ bất định TB: {float(r['mean_uncertainty_width']):.1f} µg/m³<br>Cách trạm chuẩn: {float(r['nearest_active_km']):.1f} km<br>Điểm ưu tiên: {float(r['priority_score']):.2f}"
+                        for _, r in ranked_df.iterrows()
+                    ],
+                    hoverinfo="text",
+                )
             )
-        )
         fig_plan.update_layout(
             map=dict(
                 style=MAP_STYLE,
@@ -918,29 +980,32 @@ def _render_screen_decision(artifacts: dict[str, Any]) -> None:
             st.plotly_chart(fig_plan, width="stretch")
 
         st.markdown("##### Danh sách Top 5 Vị trí Ưu tiên Triển khai")
-        top5_clean = ranked_df.loc[
-            :, ["rank", "name", "mean_uncertainty_width", "nearest_active_km", "priority_score"]
-        ].copy()
-        top5_clean["rank"] = top5_clean["rank"].map(lambda r: f"#{int(r)}")
-        top5_clean.columns = [
-            "Hạng",
-            "Khu vực / Trạm đề xuất",
-            "Độ bất định TB (µg/m³)",
-            "Cách trạm chuẩn (km)",
-            "Điểm ưu tiên",
-        ]
-        st.dataframe(
-            top5_clean,
-            width="stretch",
-            hide_index=True,
-            column_config={
-                "Độ bất định TB (µg/m³)": st.column_config.NumberColumn("Độ bất định TB (µg/m³)", format="%.1f"),
-                "Cách trạm chuẩn (km)": st.column_config.NumberColumn("Cách trạm chuẩn (km)", format="%.1f km"),
-                "Điểm ưu tiên": st.column_config.ProgressColumn(
-                    "Điểm ưu tiên", min_value=0.0, max_value=1.0, format="%.2f"
-                ),
-            },
-        )
+        if ranked_df.empty:
+            st.warning("Không có ứng viên phù hợp thỏa mãn ràng buộc khoảng cách hiện tại.")
+        else:
+            top5_clean = ranked_df.loc[
+                :, ["rank", "name", "mean_uncertainty_width", "nearest_active_km", "priority_score"]
+            ].copy()
+            top5_clean["rank"] = top5_clean["rank"].map(lambda r: f"#{int(r)}")
+            top5_clean.columns = [
+                "Hạng",
+                "Khu vực / Trạm đề xuất",
+                "Độ bất định TB (µg/m³)",
+                "Cách trạm chuẩn (km)",
+                "Điểm ưu tiên",
+            ]
+            st.dataframe(
+                top5_clean,
+                width="stretch",
+                hide_index=True,
+                column_config={
+                    "Độ bất định TB (µg/m³)": st.column_config.NumberColumn("Độ bất định TB (µg/m³)", format="%.1f"),
+                    "Cách trạm chuẩn (km)": st.column_config.NumberColumn("Cách trạm chuẩn (km)", format="%.1f km"),
+                    "Điểm ưu tiên": st.column_config.ProgressColumn(
+                        "Điểm ưu tiên", min_value=0.0, max_value=1.0, format="%.2f"
+                    ),
+                },
+            )
 
     with sub_roi:
         col_roi, col_duty = st.columns([1.15, 1.0])
@@ -1015,6 +1080,11 @@ def _render_screen_decision(artifacts: dict[str, Any]) -> None:
             st.markdown("##### Bảo trì Dự đoán Mùa Nồm (Adaptive Duty-Cycling)")
             d_sum = duty_sim["dragon_summary"]
             c_sum = duty_sim["cohort_summary"]
+            dc_cfg = cfg["decision_engine"]["duty_cycling"]
+            reduced_pct_label = int(round(float(dc_cfg["reduced_duty_ratio"]) * 100))
+            dc_high_rh = float(dc_cfg["high_rh_threshold"])
+            dc_low_dew = float(dc_cfg["low_dew_depression_c"])
+            dc_safety_pm = float(dc_cfg["high_pm25_safety_override"])
 
             dk1, dk2 = st.columns(2)
             with dk1:
@@ -1027,7 +1097,7 @@ def _render_screen_decision(artifacts: dict[str, Any]) -> None:
                 render_kpi_card(
                     "Tuổi thọ Laser Kéo dài",
                     f"+{d_sum['lifespan_extension_months']:.1f} tháng",
-                    f"18,0 → {d_sum['extended_lifespan_months']:.1f} tháng",
+                    f"{float(d_sum['baseline_lifespan_months']):.1f} → {float(d_sum['extended_lifespan_months']):.1f} tháng",
                     "positive",
                 )
             with dk2:
@@ -1040,18 +1110,18 @@ def _render_screen_decision(artifacts: dict[str, Any]) -> None:
                 render_kpi_card(
                     "An toàn Đỉnh Ô nhiễm",
                     f"{d_sum['high_pm25_full_duty_pct']:.1f}%",
-                    "100% đo tối đa khi PM2.5 ≥ 75",
+                    f"100% đo tối đa khi PM2.5 thô ≥ {dc_safety_pm:.0f}",
                     "positive",
                 )
 
             st.markdown(
-                """
+                f"""
                 <div class="exec-callout" style="margin-top: 6px;">
                     <strong>Cơ chế Bảo vệ Cảm biến Thông minh:</strong>
                     <ul style="margin: 6px 0 0 18px; padding: 0;">
-                        <li>Tự động hạ chu kỳ chiếu laser xuống <b>35%</b> khi độ ẩm ≥ 85%, điểm sương sát nhiệt độ không khí (≤ 2°C) và nồng độ 3 giờ qua ổn định.</li>
-                        <li>Lập tức mở lại <b>100% công suất đo</b> nếu chỉ số hiệu chuẩn vượt ngưỡng cảnh báo 75 µg/m³ — không bỏ sót bất kỳ đỉnh ô nhiễm nào.</li>
-                        <li>Giảm bám ẩm & suy hao đi-ốt quang học, kéo dài vòng đời cảm biến thêm gần <b>4 tháng</b>.</li>
+                        <li>Tự động hạ chu kỳ chiếu laser xuống <b>{reduced_pct_label}%</b> khi độ ẩm ≥ {dc_high_rh:.0f}%, điểm sương sát nhiệt độ không khí (≤ {dc_low_dew:.1f}°C) và nồng độ 3 giờ qua ổn định.</li>
+                        <li>Lập tức mở lại <b>100% công suất đo</b> nếu giá trị đo thô (<code>pm25_raw</code>) vượt ngưỡng cảnh báo {dc_safety_pm:.0f} µg/m³ — không bỏ sót bất kỳ đỉnh ô nhiễm nào.</li>
+                        <li>Giảm bám ẩm &amp; suy hao đi-ốt quang học, kéo dài vòng đời cảm biến thêm <b>+{float(d_sum['lifespan_extension_months']):.1f} tháng</b>.</li>
                     </ul>
                 </div>
                 """,
@@ -1162,7 +1232,7 @@ def _render_stress_random_benchmark(artifacts: dict[str, Any]) -> None:
         loso_vi = {
             "cams_raw": "Vệ tinh CAMS Thô",
             "spatial_idw": "Nội suy Khoảng cách (IDW)",
-            "ridge": "Hồi quy Phần dư (Ridge)",
+            "ridge": "Hồi quy Tuyến tính (Ridge)",
             "conformal_lgbm": "AI Hiệu chuẩn Phần dư (CQR)",
         }
         loso_rows = [
@@ -1218,6 +1288,7 @@ def _render_stress_fault_injection(artifacts: dict[str, Any]) -> None:
     """Stress Lab Mode 2: Controlled in-memory fault injection."""
     cfg = artifacts["config"]
     gold_df = artifacts["gold_df"]
+    drift_min_hours = int(cfg["fault_diagnosis"]["drift_min_valid_hours"])
 
     fault_label_map: dict[str, Literal["FLATLINE", "SPIKE", "DRIFT"]] = {
         "Đứng hình / Kẹt giá trị (Flatline)": "FLATLINE",
@@ -1242,6 +1313,11 @@ def _render_stress_fault_injection(artifacts: dict[str, Any]) -> None:
         value=45.0 if fault_type == "FLATLINE" else (400.0 if fault_type == "SPIKE" else 65.0),
         key=f"fault_mag_{fault_type}",
     )
+    if fault_type == "DRIFT" and fault_duration < drift_min_hours:
+        st.caption(
+            f"Lưu ý: Bộ chẩn đoán trôi nền yêu cầu tối thiểu **{drift_min_hours} giờ** hợp lệ trong cửa sổ 14 ngày; "
+            "thời lượng ngắn hơn có thể chưa kích hoạt cờ `SUSPECT_DRIFT`."
+        )
 
     if st.button("Chạy Tiêm Lỗi & Kiểm tra Engine", key="btn_fault_inj"):
         cohort_act = gold_df.loc[gold_df["cohort"] == str(cfg["calibration"]["target_cohort"])].copy()
@@ -1265,7 +1341,12 @@ def _render_stress_fault_injection(artifacts: dict[str, Any]) -> None:
         is_ok = inj_res["detected_hours_count"] > 0
         c1, c2, c3 = st.columns(3)
         with c1:
-            render_kpi_card("Kết quả Kiểm thử Engine", "ĐẠT" if is_ok else "CHƯA BẮT ĐƯỢC", f"Kịch bản: {fault_type}", "positive" if is_ok else "warning")
+            render_kpi_card(
+                "Kết quả Kiểm thử Engine",
+                "ĐẠT" if is_ok else "CHƯA BẮT ĐƯỢC",
+                f"Kịch bản: {inj_res['fault_type']}",
+                "positive" if is_ok else "warning",
+            )
         with c2:
             render_kpi_card("Số giờ Bắt trúng", f"{inj_res['detected_hours_count']} / {inj_res['injected_hours']} giờ", "Không trộn vào dữ liệu thật", "positive" if is_ok else "neutral")
         with c3:
@@ -1323,6 +1404,8 @@ def _render_stress_blackout(artifacts: dict[str, Any], models: dict[str, Any]) -
 
     blk_res = st.session_state.get("last_blk_res")
     if blk_res is not None:
+        rank_val = blk_res["revival_rank_after_blackout"]
+        rank_label = f"#{rank_val}" if rank_val is not None else "Ngoài top"
         c1, c2, c3 = st.columns(3)
         with c1:
             render_kpi_card(
@@ -1341,9 +1424,9 @@ def _render_stress_blackout(artifacts: dict[str, Any], models: dict[str, Any]) -
         with c3:
             render_kpi_card(
                 "Hạng ưu tiên Khôi phục",
-                f"#{blk_res['revival_rank_after_blackout']}",
+                rank_label,
                 "Đề xuất bởi bộ tối ưu vị trí",
-                "positive",
+                "positive" if rank_val is not None else "neutral",
             )
 
 

@@ -86,12 +86,18 @@ def explain_single_hour_shap(
         raise ValueError("row_df must contain at least 1 row for single-hour TreeSHAP explanation.")
 
     single_row = row_df.iloc[[0]].copy()
+    prep_row = calibrator._prepare_input_df(single_row)
     preds = calibrator.predict_intervals(single_row)
     shap_df, _ = calibrator.explain_predictions(single_row)
 
     base_value = float(shap_df["base_value"].iloc[0])
     feature_contribs = shap_df.drop(columns=["base_value"]).iloc[0]
-    raw_q50_pred = float(feature_contribs.sum() + base_value)
+    anchor_val = (
+        float(prep_row[calibrator.anchor_col].iloc[0])
+        if calibrator.anchor_col is not None and calibrator.anchor_col in prep_row.columns
+        else 0.0
+    )
+    raw_q50_pred = float(feature_contribs.sum() + base_value + anchor_val)
 
     humidity_features = {
         "relative_humidity_2m",
@@ -111,7 +117,11 @@ def explain_single_hour_shap(
     contrib_rows = [
         {
             "feature": col,
-            "feature_value": float(single_row[col].iloc[0]) if col in single_row.columns and pd.notna(single_row[col].iloc[0]) else None,
+            "feature_value": (
+                float(prep_row[col].iloc[0])
+                if col in prep_row.columns and pd.notna(prep_row[col].iloc[0])
+                else None
+            ),
             "contribution_ugm3": float(feature_contribs[col]),
         }
         for col in calibrator.feature_cols
@@ -130,6 +140,7 @@ def explain_single_hour_shap(
         "q50": float(preds["q50"].iloc[0]),
         "q90": float(preds["q90"].iloc[0]),
         "base_value": base_value,
+        "anchor_value": anchor_val,
         "raw_q50_pred": raw_q50_pred,
         "contributions_sum_plus_bias": raw_q50_pred,
         "humidity_adjustment_ugm3": round(humidity_adjustment, 4),
@@ -154,6 +165,9 @@ def inject_controlled_fault(
         raise ValueError("duration_hours must be >= 1.")
 
     cfg = _resolve_config(config)
+    min_pm = float(cfg["quality_control"]["min_valid_pm25"])
+    max_pm = float(cfg["quality_control"]["max_valid_pm25"])
+
     sim_df = station_df.copy()
     sim_df["timestamp_utc"] = _to_utc_ns(sim_df["timestamp_utc"])
     sim_df["is_simulated_fault"] = False
@@ -180,7 +194,10 @@ def inject_controlled_fault(
     elif fault_upper == "SPIKE":
         delta = float(magnitude) if magnitude is not None else 350.0
         base_vals = sim_df.loc[target_indices, "pm25_raw"].fillna(0.0).astype("float64")
-        sim_df.loc[target_indices, "pm25_raw"] = base_vals + delta
+        injected = base_vals + delta
+        if delta <= max_pm:
+            injected = np.minimum(injected, max_pm - 1.0)
+        sim_df.loc[target_indices, "pm25_raw"] = injected
     elif fault_upper == "DRIFT":
         delta = float(magnitude) if magnitude is not None else 45.0
         base_vals = sim_df.loc[target_indices, "pm25_raw"].fillna(0.0).astype("float64")
@@ -188,8 +205,6 @@ def inject_controlled_fault(
     else:
         raise ValueError(f"Unsupported fault_type: {fault_type}. Expected FLATLINE, SPIKE, or DRIFT.")
 
-    min_pm = float(cfg["quality_control"]["min_valid_pm25"])
-    max_pm = float(cfg["quality_control"]["max_valid_pm25"])
     sim_df["is_pm25_out_of_range"] = sim_df["pm25_raw"].notna() & (
         (sim_df["pm25_raw"] < min_pm) | (sim_df["pm25_raw"] > max_pm)
     )

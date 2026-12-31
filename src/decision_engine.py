@@ -205,6 +205,7 @@ def _prepare_candidate_features(
     current_ref_pivot: pd.DataFrame,
     idw_offset_km: float,
     idw_power: float,
+    base_active_coords: dict[int | str, tuple[float, float]] | None = None,
 ) -> tuple[pd.DataFrame, float, np.ndarray]:
     """Compute neighbor spatial features for one candidate across env_df without running model yet."""
     neighbor_ids = [nid for nid in current_coords.keys() if nid in current_ref_pivot.columns]
@@ -253,8 +254,15 @@ def _prepare_candidate_features(
     cand_df["active_ref_neighbors_count"] = counts[has_one]
     cand_df["ref_neighbors_std"] = neigh_std[has_one]
 
-    min_static_dist = float(np.min(dists)) if len(dists) > 0 else 0.0
-    return cand_df, min_static_dist, has_one
+    distance_coords = base_active_coords if base_active_coords is not None else current_coords
+    if distance_coords:
+        min_static_dist = min(
+            haversine_km(cand_lat, cand_lon, c_lat, c_lon)
+            for c_lat, c_lon in distance_coords.values()
+        )
+    else:
+        min_static_dist = 0.0
+    return cand_df, float(min_static_dist), has_one
 
 
 def _score_candidate_location(
@@ -266,6 +274,7 @@ def _score_candidate_location(
     track_b_model: ConformalQuantileCalibrator,
     idw_offset_km: float,
     idw_power: float,
+    base_active_coords: dict[int | str, tuple[float, float]] | None = None,
 ) -> tuple[float, float, float, np.ndarray]:
     """Compute Track B uncertainty (mean q90-q10) for a candidate location over env_df."""
     cand_df, min_static_dist, has_one = _prepare_candidate_features(
@@ -276,7 +285,10 @@ def _score_candidate_location(
         current_ref_pivot=current_ref_pivot,
         idw_offset_km=idw_offset_km,
         idw_power=idw_power,
+        base_active_coords=base_active_coords,
     )
+    if cand_df.empty:
+        return 0.0, 0.0, min_static_dist, np.full(len(env_df), np.nan, dtype="float64")
     preds = track_b_model.predict_intervals(cand_df)
     mean_width = float(preds["interval_width"].mean())
     mean_q50 = float(preds["q50"].mean())
@@ -294,6 +306,7 @@ def _score_candidates_batch(
     track_b_model: ConformalQuantileCalibrator,
     idw_offset_km: float,
     idw_power: float,
+    base_active_coords: dict[int | str, tuple[float, float]] | None = None,
 ) -> list[dict[str, Any]]:
     """Batch-predict all remaining candidates in a single model call for sub-second latency."""
     cand_frames: list[pd.DataFrame] = []
@@ -307,7 +320,10 @@ def _score_candidates_batch(
             current_ref_pivot=current_ref_pivot,
             idw_offset_km=idw_offset_km,
             idw_power=idw_power,
+            base_active_coords=base_active_coords,
         )
+        if cand_df.empty:
+            continue
         cand_df["_cand_pos"] = idx_row
         cand_frames.append(cand_df)
         meta_records.append(
@@ -323,6 +339,9 @@ def _score_candidates_batch(
                 "_has_one": has_one,
             }
         )
+
+    if not cand_frames:
+        return []
 
     batch_df = pd.concat(cand_frames, ignore_index=True)
     preds = track_b_model.predict_intervals(batch_df)
@@ -373,6 +392,7 @@ def _greedy_select_candidates(
     w_u = uncertainty_weight / total_w if total_w > 0 else 0.6
     w_p = population_weight / total_w if total_w > 0 else 0.4
 
+    base_active_coords = dict(active_coords)
     current_coords = dict(active_coords)
     current_pivot = ref_pivot.copy()
 
@@ -421,7 +441,10 @@ def _greedy_select_candidates(
             track_b_model=track_b_model,
             idw_offset_km=idw_offset_km,
             idw_power=idw_power,
+            base_active_coords=base_active_coords,
         )
+        if not scored:
+            break
 
         widths = np.array([r["mean_uncertainty_width"] for r in scored], dtype="float64")
         if fixed_u_min is None or fixed_u_max is None:
@@ -737,11 +760,18 @@ def compute_adaptive_duty_cycle(
 
     for (_, _), grp in work.groupby(["cohort", "sensor_id"], sort=False):
         idx = grp.index
-        ts = grp["timestamp_utc"]
-        grid = pd.date_range(ts.min(), ts.max(), freq="1h", tz="UTC").astype("datetime64[ns, UTC]")
-        s_pm = pd.Series(grp["pm25_raw"].to_numpy(dtype="float64"), index=ts).reindex(grid)
+        ts_hour = grp["timestamp_utc"].dt.floor("h")
+        grid = pd.date_range(ts_hour.min(), ts_hour.max(), freq="1h", tz="UTC").astype(
+            "datetime64[ns, UTC]"
+        )
+        s_pm = (
+            pd.Series(grp["pm25_raw"].to_numpy(dtype="float64"), index=ts_hour)
+            .groupby(level=0)
+            .last()
+            .reindex(grid)
+        )
         roll_std_3h = s_pm.rolling(window=3, min_periods=2).std()
-        work.loc[idx, "pm25_roll_std_3h"] = roll_std_3h.reindex(ts).to_numpy()
+        work.loc[idx, "pm25_roll_std_3h"] = roll_std_3h.reindex(ts_hour).to_numpy()
 
     condensation_risk = (work["relative_humidity_2m"] >= high_rh) | (
         work["dew_point_depression"] <= low_dew

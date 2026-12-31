@@ -211,6 +211,7 @@ def check_retrain_required(
     window_days: int = 14,
     min_coverage: float = 0.65,
     max_coverage: float = 0.95,
+    min_samples: int = 24,
 ) -> dict[str, Any]:
     """Monitor rolling coverage over ``window_days`` and raise RETRAIN_REQUIRED if out of bounds."""
     df = pd.DataFrame(
@@ -245,9 +246,22 @@ def check_retrain_required(
         latest_slice = df
 
     latest_cov = float(latest_slice["covered"].mean())
-
+    effective_min_periods = max(1, min(int(min_samples), len(df)))
     ts_indexed = df.set_index("timestamp_utc")["covered"]
-    rolling_cov = ts_indexed.rolling(f"{int(window_days)}D", min_periods=1).mean()
+    rolling_cov = ts_indexed.rolling(f"{int(window_days)}D", min_periods=effective_min_periods).mean().dropna()
+
+    if len(latest_slice) < int(min_samples):
+        return {
+            "status": "INSUFFICIENT_DATA",
+            "retrain_required": False,
+            "latest_window_coverage": round(latest_cov, 4),
+            "min_rolling_coverage": round(float(rolling_cov.min()), 4) if not rolling_cov.empty else round(latest_cov, 4),
+            "max_rolling_coverage": round(float(rolling_cov.max()), 4) if not rolling_cov.empty else round(latest_cov, 4),
+            "window_days": int(window_days),
+            "min_threshold": float(min_coverage),
+            "max_threshold": float(max_coverage),
+            "n_latest_window": int(len(latest_slice)),
+        }
 
     retrain_flag = bool(latest_cov < min_coverage or latest_cov > max_coverage)
     return {
@@ -283,6 +297,12 @@ class ConformalQuantileCalibrator:
 
         cal_cfg = self.config["calibration"]
         self.quantiles: list[float] = [float(q) for q in cal_cfg["quantiles"]]
+        if len(self.quantiles) != 3 or not (
+            0.0 < self.quantiles[0] < self.quantiles[1] < self.quantiles[2] < 1.0
+        ):
+            raise ValueError(
+                f"quantiles must contain exactly 3 strictly increasing values in (0, 1), got {self.quantiles}."
+            )
         self.alpha: float = float(cal_cfg["conformal_alpha"])
         self.cal_ratio: float = float(cal_cfg["cal_ratio"])
         if self.track == "B" and "track_b_lgbm_params" in cal_cfg:
@@ -321,6 +341,8 @@ class ConformalQuantileCalibrator:
         split conformal intervals on restored PM2.5 predictions ``ref_idw_pm25 + r_hat``.
         """
         self._validate_features(feature_cols)
+        if df.empty:
+            raise ValueError("Training DataFrame df must be non-empty.")
         self.feature_cols = list(feature_cols)
         self.target_col = target_col
 
@@ -338,9 +360,16 @@ class ConformalQuantileCalibrator:
         else:
             fit_df = df.copy()
             cal_split_df = cal_df.copy()
+            if cal_split_df.empty:
+                raise ValueError("Calibration DataFrame cal_df must be non-empty.")
             if "timestamp_utc" in fit_df.columns and "timestamp_utc" in cal_split_df.columns:
-                if not (fit_df["timestamp_utc"].max() < cal_split_df["timestamp_utc"].min()):
+                fit_max = _to_utc_ns(fit_df["timestamp_utc"]).max()
+                cal_min = _to_utc_ns(cal_split_df["timestamp_utc"]).min()
+                if not (fit_max < cal_min):
                     raise AssertionError("Temporal leakage: fit_max >= cal_min.")
+
+        if fit_df.empty or cal_split_df.empty:
+            raise ValueError("Both training and calibration partitions must be non-empty.")
 
         fit_prep = self._prepare_input_df(fit_df)
         cal_prep = self._prepare_input_df(cal_split_df)
@@ -350,9 +379,16 @@ class ConformalQuantileCalibrator:
         X_cal = cal_prep[self.feature_cols]
         y_cal_raw = cal_prep[target_col].to_numpy(dtype="float64")
 
+        if np.isnan(y_fit_raw).any() or np.isnan(y_cal_raw).any():
+            raise ValueError(f"Target column '{target_col}' contains NaN values in fit or calibration split.")
+
         if self.anchor_col is not None:
             anchor_fit = fit_prep[self.anchor_col].to_numpy(dtype="float64")
             anchor_cal = cal_prep[self.anchor_col].to_numpy(dtype="float64")
+            if np.isnan(anchor_fit).any() or np.isnan(anchor_cal).any():
+                raise ValueError(
+                    f"Anchor column '{self.anchor_col}' contains NaN values in fit or calibration split."
+                )
             y_fit_target = y_fit_raw - anchor_fit
         else:
             anchor_cal = 0.0
@@ -466,12 +502,14 @@ class ConformalQuantileCalibrator:
         batch_size: int | None = None,
     ) -> float:
         """Measure inference wall-clock time in milliseconds on a batch of ``batch_size`` rows."""
+        if df.empty:
+            raise ValueError("Input DataFrame df must be non-empty for latency benchmarking.")
         if batch_size is None:
             batch_size = int(self.config["calibration"]["benchmark_batch_size"])
         if len(df) >= batch_size:
             batch_df = df.iloc[:batch_size].copy()
         else:
-            reps = int(np.ceil(batch_size / max(1, len(df))))
+            reps = int(np.ceil(batch_size / len(df)))
             batch_df = pd.concat([df] * reps, ignore_index=True).iloc[:batch_size].copy()
 
         # Warmup once, then time batch predict_intervals
@@ -640,7 +678,7 @@ def _run_track_a_walk_forward(
     """Run expanding-window Walk-Forward Temporal CV (4 folds) on Track A."""
     cal_cfg = config["calibration"]
     n_folds = int(cal_cfg["walk_forward_n_folds"])
-    cal_share = float(cal_cfg["loso_cal_ratio"])
+    cal_share = float(cal_cfg["cal_ratio"])
     ridge_alpha = float(cal_cfg["ridge_alpha"])
 
     unique_ts = np.sort(_to_utc_ns(track_a_df["timestamp_utc"]).unique())
