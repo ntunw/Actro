@@ -1,5 +1,5 @@
 project:
-  name: "Hanoi AI Air Quality System"
+  name: "Air Sensor Control System"
   target_parameter: "pm25"
 
 region:

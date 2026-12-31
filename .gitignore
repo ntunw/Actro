@@ -45,3 +45,4 @@ models/*
 !models/.gitkeep
 !models/track_a_dragon_calibrator.joblib
 !models/track_b_spatial_estimator.joblib
+!models/checksums.sha256
