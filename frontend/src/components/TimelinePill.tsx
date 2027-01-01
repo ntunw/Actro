@@ -1,4 +1,4 @@
-import { Navigation, Pause, Play } from "lucide-react";
+import { ArrowUp, Pause, Play } from "lucide-react";
 import type { HourlyStateResponse, ViewMode } from "../types/api";
 
 interface TimelinePillProps {
@@ -25,18 +25,19 @@ export function TimelinePill({
   onScrubHour,
 }: TimelinePillProps) {
   const maxHour = Math.max(0, nHours - 1);
-  // Rotate wind flow arrow along physical (u, v) blowing TOWARD direction
+  // ArrowUp natively points 0° North; rotate clockwise by physical flow vector atan2(u, v)
   const flowAngleDeg = hourlyState
     ? (Math.atan2(hourlyState.wind_u_ms, hourlyState.wind_v_ms) * 180) / Math.PI
-    : 225;
+    : 180;
 
   const legend =
     mode === "pm25"
       ? {
           title: "PM2.5 (µg/m³)",
-          gradient: "linear-gradient(90deg, #34C759 0%, #FFCC00 32%, #FF9F0A 56%, #FF453A 78%, #AF52DE 100%)",
-          low: "10",
-          high: "115+",
+          gradient:
+            "linear-gradient(90deg, #34C759 0%, #FFCC00 32%, #FF9F0A 56%, #FF453A 78%, #AF52DE 100%)",
+          low: "15",
+          high: "90+",
         }
       : mode === "sensors"
         ? {
@@ -47,7 +48,8 @@ export function TimelinePill({
           }
         : {
             title: "Nguồn thải S(x,y)",
-            gradient: "linear-gradient(90deg, #FFEDD5 0%, #FDBA74 28%, #F97316 58%, #EF4444 80%, #9333EA 100%)",
+            gradient:
+              "linear-gradient(90deg, #FFEDD5 0%, #FDBA74 28%, #F97316 58%, #EF4444 80%, #9333EA 100%)",
             low: "0",
             high: "Cao",
           };
@@ -60,7 +62,7 @@ export function TimelinePill({
     >
       <div
         data-qa="timeline-pill"
-        className={`pointer-events-auto flex w-full max-w-[760px] items-center gap-3 rounded-full px-4 py-2.5 ${
+        className={`pointer-events-auto flex w-full max-w-[780px] items-center gap-3.5 rounded-full px-4 py-2 ${
           darkMode ? "glass-dark text-zinc-100" : "glass-light text-slate-900"
         }`}
       >
@@ -116,14 +118,15 @@ export function TimelinePill({
 
         {/* Wind & PBLH compact telemetry */}
         <div className="flex shrink-0 items-center gap-3 text-[11px] tabular-nums">
-          <div className="flex items-center gap-1.5" title="Hướng gió thổi & vận tốc tại 10m">
+          <div className="flex items-center gap-1.5" title="Hướng dòng gió thổi & vận tốc tại 10m">
             <span
               className={`flex h-6 w-6 items-center justify-center rounded-full ${
                 darkMode ? "bg-white/10 text-sky-400" : "bg-sky-500/12 text-sky-600"
               }`}
             >
-              <Navigation
+              <ArrowUp
                 className="h-3.5 w-3.5 transition-transform duration-200"
+                strokeWidth={2.4}
                 style={{ transform: `rotate(${flowAngleDeg}deg)` }}
               />
             </span>
@@ -137,7 +140,10 @@ export function TimelinePill({
             </div>
           </div>
 
-          <div className="hidden leading-tight whitespace-nowrap sm:block" title="Chiều cao lớp biên khí quyển (PBLH)">
+          <div
+            className="hidden leading-tight whitespace-nowrap sm:block"
+            title="Chiều cao lớp biên khí quyển (PBLH)"
+          >
             <div className="font-semibold">
               {hourlyState ? `${Math.round(hourlyState.pblh_m)} m` : "--"}
             </div>
@@ -151,14 +157,20 @@ export function TimelinePill({
           aria-hidden="true"
         />
 
-        {/* Clean Color Legend */}
-        <div className="hidden w-[112px] shrink-0 flex-col gap-1 md:flex">
-          <div className="flex items-center justify-between text-[10px] leading-none">
-            <span className={darkMode ? "text-zinc-400" : "text-slate-500"}>{legend.low}</span>
-            <span className="font-medium whitespace-nowrap">{legend.title}</span>
-            <span className={darkMode ? "text-zinc-400" : "text-slate-500"}>{legend.high}</span>
+        {/* Clean Spacious Color Legend (Title above bar, min/max ticks below) */}
+        <div className="hidden w-[144px] shrink-0 flex-col gap-0.5 md:flex">
+          <div className="text-center text-[10px] font-medium leading-tight whitespace-nowrap">
+            {legend.title}
           </div>
           <div className="h-2 w-full rounded-full" style={{ background: legend.gradient }} />
+          <div
+            className={`flex items-center justify-between text-[9.5px] leading-none tabular-nums ${
+              darkMode ? "text-zinc-400" : "text-slate-500"
+            }`}
+          >
+            <span>{legend.low}</span>
+            <span>{legend.high}</span>
+          </div>
         </div>
       </div>
     </div>

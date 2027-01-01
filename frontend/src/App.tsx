@@ -38,7 +38,7 @@ export function App() {
   const [sensors, setSensors] = useState<SensorOptimizeResponse | null>(null);
   const [benchmark, setBenchmark] = useState<ValidationBenchmarkResponse | null>(null);
 
-  const [hourIndex, setHourIndex] = useState(0);
+  const [hourIndex, setHourIndex] = useState(6);
   const [isPlaying, setIsPlaying] = useState(false);
 
   const [sensorBudgetK, setSensorBudgetK] = useState(5);
@@ -66,25 +66,25 @@ export function App() {
     document.documentElement.classList.toggle("dark", darkMode);
   }, [darkMode]);
 
-  // Initial bootstrap: health + inversion + hour 0 + default sensors + validation benchmark
+  // Initial bootstrap: health + inversion + evening rush hour 6 + default sensors + validation benchmark
   useEffect(() => {
     const controller = new AbortController();
     let mounted = true;
 
     async function bootstrap() {
       try {
-        const [h, inv, st0, sens, bench] = await Promise.all([
+        const [h, inv, stInit, sens, bench] = await Promise.all([
           fetchHealth(controller.signal),
           fetchInversion(controller.signal),
-          fetchHourlyState(0, controller.signal),
+          fetchHourlyState(6, controller.signal),
           fetchOptimizeSensors(5, true, controller.signal),
           fetchValidationBenchmark(controller.signal),
         ]);
         if (!mounted) return;
         setHealth(h);
         setInversion(inv);
-        stateCacheRef.current.set(0, st0);
-        setHourlyState(st0);
+        stateCacheRef.current.set(6, stInit);
+        setHourlyState(stInit);
         setSensors(sens);
         setBenchmark(bench);
         setBootLoading(false);

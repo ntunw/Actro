@@ -61,7 +61,7 @@ from backend.physics.validation import (
 
 logger = logging.getLogger(__name__)
 
-CACHE_VERSION = "v1"
+CACHE_VERSION = "v2"
 CACHE_META_PATH = DATA_DIR / f"warm_cache_{CACHE_VERSION}.json"
 CACHE_ARRAYS_PATH = DATA_DIR / f"warm_cache_{CACHE_VERSION}.npz"
 ICT_TZ = UTC

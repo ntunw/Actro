@@ -159,8 +159,8 @@ export function ValidationModal({ darkMode, benchmark, onClose }: ValidationModa
               {/* Charts Row: Tier 2 LOSO-CV + Tier 3 Convergence Curve */}
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 <div className={`rounded-[14px] p-4 ${subCard}`}>
-                  <div className="mb-3 flex items-center justify-between">
-                    <div>
+                  <div className="mb-3 flex items-start justify-between gap-2">
+                    <div className="min-w-0">
                       <h3 className="text-[13px] font-semibold">
                         Tầng 2: Đối chứng LOSO-CV (RMSE µg/m³)
                       </h3>
@@ -169,7 +169,7 @@ export function ValidationModal({ darkMode, benchmark, onClose }: ValidationModa
                         {benchmark.loso_benchmark.n_wind_shift_hours} giờ gió xoay mạnh
                       </p>
                     </div>
-                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-500">
+                    <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-500">
                       Thắng IDW & Ridge
                     </span>
                   </div>
@@ -188,17 +188,17 @@ export function ValidationModal({ darkMode, benchmark, onClose }: ValidationModa
                           }}
                         />
                         <Legend wrapperStyle={{ fontSize: 11 }} />
-                        <Bar dataKey="Inverse PDE" fill="#007AFF" radius={[6, 6, 0, 0]} />
-                        <Bar dataKey="IDW (p=2)" fill="#FF9F0A" radius={[6, 6, 0, 0]} />
-                        <Bar dataKey="Ridge ML" fill="#94A3B8" radius={[6, 6, 0, 0]} />
+                        <Bar dataKey="Inverse PDE" fill="#007AFF" radius={[6, 6, 0, 0]} isAnimationActive={false} />
+                        <Bar dataKey="IDW (p=2)" fill="#FF9F0A" radius={[6, 6, 0, 0]} isAnimationActive={false} />
+                        <Bar dataKey="Ridge ML" fill="#94A3B8" radius={[6, 6, 0, 0]} isAnimationActive={false} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
                 </div>
 
                 <div className={`rounded-[14px] p-4 ${subCard}`}>
-                  <div className="mb-3 flex items-center justify-between">
-                    <div>
+                  <div className="mb-3 flex items-start justify-between gap-2">
+                    <div className="min-w-0">
                       <h3 className="text-[13px] font-semibold">
                         Tầng 3: Hội tụ tối ưu lồi L-BFGS-B (Adjoint)
                       </h3>
@@ -208,7 +208,7 @@ export function ValidationModal({ darkMode, benchmark, onClose }: ValidationModa
                         {benchmark.residual_diagnostics.mae_ugm3.toFixed(2)} µg/m³
                       </p>
                     </div>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-500">
+                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-500">
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       Hội tụ toàn cục
                     </span>
@@ -217,11 +217,16 @@ export function ValidationModal({ darkMode, benchmark, onClose }: ValidationModa
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart
                         data={benchmark.residual_diagnostics.loss_history}
-                        margin={{ top: 8, right: 12, left: -6, bottom: 0 }}
+                        margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
                       >
                         <CartesianGrid stroke={gridStroke} strokeDasharray="3 3" vertical={false} />
                         <XAxis dataKey="iter" tick={{ fill: axisColor, fontSize: 10 }} />
-                        <YAxis tick={{ fill: axisColor, fontSize: 10 }} />
+                        <YAxis
+                          tick={{ fill: axisColor, fontSize: 10 }}
+                          tickFormatter={(v: number) =>
+                            v >= 1000 ? `${Math.round(v / 1000)}k` : String(v)
+                          }
+                        />
                         <Tooltip
                           contentStyle={{
                             backgroundColor: darkMode ? "#18181b" : "#ffffff",
@@ -238,6 +243,7 @@ export function ValidationModal({ darkMode, benchmark, onClose }: ValidationModa
                           stroke="#AF52DE"
                           strokeWidth={2.2}
                           dot={false}
+                          isAnimationActive={false}
                         />
                         <Line
                           type="monotone"
@@ -246,6 +252,7 @@ export function ValidationModal({ darkMode, benchmark, onClose }: ValidationModa
                           stroke="#007AFF"
                           strokeWidth={1.8}
                           dot={false}
+                          isAnimationActive={false}
                         />
                       </LineChart>
                     </ResponsiveContainer>

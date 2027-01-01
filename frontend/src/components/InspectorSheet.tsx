@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
+  ArrowUp,
   ChevronRight,
   Compass,
   Flame,
@@ -11,7 +12,6 @@ import {
   Radio,
   ShieldAlert,
   Sparkles,
-  Wind,
 } from "lucide-react";
 import {
   Area,
@@ -332,6 +332,7 @@ export function InspectorSheet({
                             fill="#FF453A"
                             fillOpacity={0.18}
                             strokeWidth={1.8}
+                            isAnimationActive={false}
                           />
                           <Area
                             type="monotone"
@@ -341,6 +342,7 @@ export function InspectorSheet({
                             fill="#38BDF8"
                             fillOpacity={0.12}
                             strokeWidth={1.4}
+                            isAnimationActive={false}
                           />
                         </AreaChart>
                       </ResponsiveContainer>
@@ -443,9 +445,9 @@ export function InspectorSheet({
 
                   {/* Fisher Gain Curve */}
                   <div className={`rounded-[12px] p-3 ${subCard}`}>
-                    <div className="mb-2 flex items-center justify-between text-[11px]">
-                      <span className="font-medium">Đường cong giảm bất định (Submodular)</span>
-                      <span className={mutedText}>% giảm theo K</span>
+                    <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-medium">Đường cong Fisher (Submodular)</span>
+                      <span className={`whitespace-nowrap ${mutedText}`}>Giảm bất định (%)</span>
                     </div>
                     <div className="h-[118px] w-full">
                       <ResponsiveContainer width="100%" height="100%">
@@ -471,6 +473,7 @@ export function InspectorSheet({
                             stroke="#10B981"
                             strokeWidth={2.2}
                             dot={{ r: 3, fill: "#10B981" }}
+                            isAnimationActive={false}
                           />
                         </LineChart>
                       </ResponsiveContainer>
@@ -530,9 +533,13 @@ export function InspectorSheet({
             >
               {/* Local vs Regional Split */}
               <div className={`rounded-[14px] p-3.5 ${subCard}`}>
-                <div className="flex items-center justify-between text-[12px] font-medium">
-                  <span>Phân tách nguồn bụi Hà Nội (72h)</span>
-                  <span className={`tabular-nums text-[11px] ${mutedText}`}>
+                <div className="flex items-center justify-between gap-2 text-[12px] font-medium">
+                  <span>Phân tách nguồn bụi (72h)</span>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 tabular-nums text-[10.5px] ${
+                      darkMode ? "bg-white/8 text-zinc-300" : "bg-slate-900/6 text-slate-600"
+                    }`}
+                  >
                     RMSE {inversion ? inversion.rmse_fit_ugm3.toFixed(1) : "--"} µg/m³
                   </span>
                 </div>
@@ -582,8 +589,9 @@ export function InspectorSheet({
                         darkMode ? "bg-white/8" : "bg-sky-500/10"
                       }`}
                     >
-                      <Wind
+                      <ArrowUp
                         className="h-4 w-4 text-sky-500 transition-transform duration-200"
+                        strokeWidth={2.4}
                         style={{ transform: `rotate(${flowAngleDeg}deg)` }}
                       />
                     </span>
@@ -675,16 +683,27 @@ export function InspectorSheet({
                 ))}
               </div>
 
-              {/* Site Audit Hint + Honest Data Note */}
-              <div className={`flex items-start gap-2 rounded-[12px] p-2.5 text-[11px] leading-snug ${subCard}`}>
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#007AFF]" />
-                <div className={mutedText}>
-                  Nhấp vào bất kỳ vị trí nào trên bản đồ Hà Nội để mở{" "}
-                  <span className={darkMode ? "font-medium text-zinc-200" : "font-medium text-slate-800"}>
-                    Thẩm định tọa độ theo hướng gió
-                  </span>
-                  .
+              {/* Site Audit Hint + Honest Scientific Data Provenance */}
+              <div className={`space-y-1.5 rounded-[12px] p-2.5 text-[11px] leading-snug ${subCard}`}>
+                <div className="flex items-start gap-2">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#007AFF]" />
+                  <div className={mutedText}>
+                    Nhấp vào bất kỳ vị trí nào trên bản đồ Hà Nội để mở{" "}
+                    <span className={darkMode ? "font-medium text-zinc-200" : "font-medium text-slate-800"}>
+                      Thẩm định tọa độ theo hướng gió
+                    </span>
+                    .
+                  </div>
                 </div>
+                {health && (
+                  <div
+                    className={`border-t pt-1.5 text-[10px] ${mutedText} ${
+                      darkMode ? "border-white/[0.06]" : "border-slate-900/[0.06]"
+                    }`}
+                  >
+                    Nguồn: {health.data_source_label_vi}
+                  </div>
+                )}
               </div>
             </motion.div>
           )}

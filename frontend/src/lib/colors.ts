@@ -48,10 +48,11 @@ const UNCERTAINTY_STOPS: readonly [number, [number, number, number]][] = [
   [1.0, [168, 85, 247]],  // high monitoring blind spot
 ];
 
-export function pm25ToRgba(pm25: number, darkMode: boolean): RGBA {
-  // Map 10..115 ug/m^3 smoothly across the Apple AQI palette
-  const t = (pm25 - 10) / 105;
-  const alpha = darkMode ? 158 : 142;
+export function pm25ToRgba(pm25: number, darkMode: boolean, edgeFactor = 1.0): RGBA {
+  // High-contrast Apple Weather AQI palette across Hanoi operating range 15..90 ug/m^3
+  const t = Math.max(0, Math.min(1, (pm25 - 15) / 75));
+  const baseAlpha = (darkMode ? 88 : 74) + Math.pow(t, 0.85) * (darkMode ? 76 : 74);
+  const alpha = Math.round(baseAlpha * Math.max(0, Math.min(1, edgeFactor)));
   return interpolateStops(t, PM25_STOPS, alpha);
 }
 
@@ -71,10 +72,11 @@ export function uncertaintyToRgba(
   minStd: number,
   maxStd: number,
   darkMode: boolean,
+  edgeFactor = 1.0,
 ): RGBA {
   const span = Math.max(maxStd - minStd, 1e-6);
   const t = Math.max(0, Math.min(1, (stdVal - minStd) / span));
-  const alpha = Math.round((darkMode ? 45 : 35) + t * (darkMode ? 125 : 115));
+  const alpha = Math.round(((darkMode ? 42 : 30) + t * (darkMode ? 112 : 102)) * edgeFactor);
   return interpolateStops(t, UNCERTAINTY_STOPS, alpha);
 }
 

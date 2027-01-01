@@ -21,17 +21,17 @@
         "left": 1068,
         "top": 16,
         "right": 1424,
-        "bottom": 681.5,
+        "bottom": 739.5,
         "width": 356,
-        "height": 665.5
+        "height": 723.5
       },
       "timeline": {
-        "left": 154,
-        "top": 830,
-        "right": 914,
+        "left": 144,
+        "top": 832,
+        "right": 924,
         "bottom": 884,
-        "width": 760,
-        "height": 54
+        "width": 780,
+        "height": 52
       },
       "clipped": [],
       "label": "1440x900_inversion_light",
@@ -55,17 +55,17 @@
         "left": 1068,
         "top": 16,
         "right": 1424,
-        "bottom": 681.5,
+        "bottom": 739.5,
         "width": 356,
-        "height": 665.5
+        "height": 723.5
       },
       "timeline": {
-        "left": 154,
-        "top": 830,
-        "right": 914,
+        "left": 144,
+        "top": 832,
+        "right": 924,
         "bottom": 884,
-        "width": 760,
-        "height": 54
+        "width": 780,
+        "height": 52
       },
       "clipped": [],
       "label": "1440x900_pm25_wind",
@@ -94,12 +94,12 @@
         "height": 868
       },
       "timeline": {
-        "left": 154,
-        "top": 830,
-        "right": 914,
+        "left": 144,
+        "top": 832,
+        "right": 924,
         "bottom": 884,
-        "width": 760,
-        "height": 54
+        "width": 780,
+        "height": 52
       },
       "clipped": [],
       "label": "1440x900_sensors_k8",
@@ -128,12 +128,12 @@
         "height": 868
       },
       "timeline": {
-        "left": 154,
-        "top": 830,
-        "right": 914,
+        "left": 144,
+        "top": 832,
+        "right": 924,
         "bottom": 884,
-        "width": 760,
-        "height": 54
+        "width": 780,
+        "height": 52
       },
       "clipped": [],
       "label": "1440x900_site_audit",
@@ -157,17 +157,17 @@
         "left": 1068,
         "top": 16,
         "right": 1424,
-        "bottom": 681.5,
+        "bottom": 739.5,
         "width": 356,
-        "height": 665.5
+        "height": 723.5
       },
       "timeline": {
-        "left": 154,
-        "top": 830,
-        "right": 914,
+        "left": 144,
+        "top": 832,
+        "right": 924,
         "bottom": 884,
-        "width": 760,
-        "height": 54
+        "width": 780,
+        "height": 52
       },
       "clipped": [],
       "label": "1440x900_dark_mode",
@@ -191,17 +191,17 @@
         "left": 908,
         "top": 16,
         "right": 1264,
-        "bottom": 681.5,
+        "bottom": 739.5,
         "width": 356,
-        "height": 665.5
+        "height": 723.5
       },
       "timeline": {
-        "left": 74,
-        "top": 730,
-        "right": 834,
+        "left": 64,
+        "top": 732,
+        "right": 844,
         "bottom": 784,
-        "width": 760,
-        "height": 54
+        "width": 780,
+        "height": 52
       },
       "clipped": [],
       "label": "1280x800_inversion",
@@ -230,12 +230,12 @@
         "height": 768
       },
       "timeline": {
-        "left": 74,
-        "top": 730,
-        "right": 834,
+        "left": 64,
+        "top": 732,
+        "right": 844,
         "bottom": 784,
-        "width": 760,
-        "height": 54
+        "width": 780,
+        "height": 52
       },
       "clipped": [],
       "label": "1280x800_sensors",
@@ -264,12 +264,12 @@
         "height": 768
       },
       "timeline": {
-        "left": 74,
-        "top": 730,
-        "right": 834,
+        "left": 64,
+        "top": 732,
+        "right": 844,
         "bottom": 784,
-        "width": 760,
-        "height": 54
+        "width": 780,
+        "height": 52
       },
       "clipped": [],
       "label": "1280x800_site_audit",

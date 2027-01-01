@@ -40,6 +40,7 @@ function buildFallbackStyle(darkMode: boolean): maplibregl.StyleSpecification {
 interface CellDatum {
   index: number;
   polygon: [number, number][];
+  edgeFactor: number;
 }
 
 interface WindArrowPath {
@@ -175,10 +176,17 @@ export function HanoiMap({
     return () => window.clearInterval(timer);
   }, [mode]);
 
-  // Precompute static 1,600 polygon cells once from inversion response
+  // Precompute static 1,600 polygon cells + soft 2-cell atmospheric edge feather once
   const cellData = useMemo<CellDatum[]>(() => {
     if (!inversion) return [];
-    return inversion.cell_polygons.map((polygon, index) => ({ index, polygon }));
+    const n = Math.round(Math.sqrt(inversion.cell_polygons.length)) || 40;
+    return inversion.cell_polygons.map((polygon, index) => {
+      const i = index % n;
+      const j = Math.floor(index / n);
+      const distEdge = Math.min(i, j, n - 1 - i, n - 1 - j);
+      const edgeFactor = distEdge === 0 ? 0.35 : distEdge === 1 ? 0.72 : 1.0;
+      return { index, polygon, edgeFactor };
+    });
   }, [inversion]);
 
   // Build Deck.gl 2D layers
@@ -218,7 +226,7 @@ export function HanoiMap({
             stroked: false,
             pickable: false,
             getPolygon: (d) => d.polygon,
-            getFillColor: (d) => pm25ToRgba(pmGrid[d.index] ?? 20, darkMode),
+            getFillColor: (d) => pm25ToRgba(pmGrid[d.index] ?? 20, darkMode, d.edgeFactor),
             updateTriggers: {
               getFillColor: [pmGrid, darkMode],
             },
@@ -241,7 +249,8 @@ export function HanoiMap({
             stroked: false,
             pickable: false,
             getPolygon: (d) => d.polygon,
-            getFillColor: (d) => uncertaintyToRgba(uncGrid[d.index] ?? minU, minU, maxU, darkMode),
+            getFillColor: (d) =>
+              uncertaintyToRgba(uncGrid[d.index] ?? minU, minU, maxU, darkMode, d.edgeFactor),
             updateTriggers: {
               getFillColor: [uncGrid, minU, maxU, darkMode],
             },

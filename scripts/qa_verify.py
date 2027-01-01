@@ -224,7 +224,7 @@ def run_qa() -> int:
             # 2. Switch to PM2.5 + Wind mode & rapidly scrub timeline
             page.click('[data-qa="mode-pm25"]')
             page.wait_for_timeout(400)
-            for h in [6, 18, 32, 48, 22]:
+            for h in [14, 28, 42, 56, 6]:
                 set_range_input(page, '[data-qa="timeline-slider"]', h)
                 page.wait_for_timeout(80)
             page.wait_for_timeout(900)

@@ -437,7 +437,18 @@ def solve_inverse_emissions(
                 }
             )
 
-    bounds = [(0.0, None)] * (n_cells + n_hours)
+    # Perimeter 1-cell sponge: domain-edge influx belongs physically to C_bg(t), preventing
+    # unobserved border cells from absorbing boundary mismatch as spurious point sources.
+    bounds: list[tuple[float, float | None]] = []
+    for k in range(n_cells):
+        gi = k % grid.nx
+        gj = k // grid.nx
+        if gi == 0 or gi == grid.nx - 1 or gj == 0 or gj == grid.ny - 1:
+            bounds.append((0.0, 0.0))
+        else:
+            bounds.append((0.0, None))
+    bounds.extend([(0.0, None)] * n_hours)
+
     res = opt.minimize(
         obj_and_grad,
         x0,
@@ -474,7 +485,7 @@ def solve_inverse_emissions(
     bg_pct = 100.0 * total_bg / denom
 
     solve_time_ms = (time.perf_counter() - t_start) * 1000.0
-    hotspots = extract_top_hotspots(grid, s_opt, top_n=5)
+    hotspots = extract_top_hotspots(grid, s_opt, top_n=5, min_separation_m=3400.0)
     active_avg = float(np.mean([len(sl.y_obs) for sl in slices]))
 
     return InversionResult(
