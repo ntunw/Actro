@@ -379,7 +379,7 @@ class ConformalQuantileCalibrator:
                 )
             y_fit_target = y_fit_raw - anchor_fit
         else:
-            anchor_cal = 0.0
+            anchor_cal = np.zeros(len(cal_prep), dtype="float64")
             y_fit_target = y_fit_raw
 
         self.models = {}
@@ -393,8 +393,8 @@ class ConformalQuantileCalibrator:
 
         q_low = self.quantiles[0]
         q_high = self.quantiles[-1]
-        pred_cal_low = anchor_cal + self.models[q_low].predict(X_cal)
-        pred_cal_high = anchor_cal + self.models[q_high].predict(X_cal)
+        pred_cal_low = anchor_cal + np.asarray(self.models[q_low].predict(X_cal), dtype="float64")
+        pred_cal_high = anchor_cal + np.asarray(self.models[q_high].predict(X_cal), dtype="float64")
 
         # Split Conformalized Quantile Regression (Romano et al., 2019) in PM2.5 units
         scores = np.maximum(pred_cal_low - y_cal_raw, y_cal_raw - pred_cal_high)
@@ -411,12 +411,16 @@ class ConformalQuantileCalibrator:
 
         prep = self._prepare_input_df(df)
         X = prep[self.feature_cols]
-        anchor = prep[self.anchor_col].to_numpy(dtype="float64") if self.anchor_col is not None else 0.0
+        anchor = (
+            prep[self.anchor_col].to_numpy(dtype="float64")
+            if self.anchor_col is not None
+            else np.zeros(len(prep), dtype="float64")
+        )
         q_low, q_mid, q_high = self.quantiles[0], self.quantiles[1], self.quantiles[-1]
 
-        raw_lo = anchor + self.models[q_low].predict(X) - self.q_hat
-        raw_mid = anchor + self.models[q_mid].predict(X)
-        raw_hi = anchor + self.models[q_high].predict(X) + self.q_hat
+        raw_lo = anchor + np.asarray(self.models[q_low].predict(X), dtype="float64") - self.q_hat
+        raw_mid = anchor + np.asarray(self.models[q_mid].predict(X), dtype="float64")
+        raw_hi = anchor + np.asarray(self.models[q_high].predict(X), dtype="float64") + self.q_hat
 
         # Enforce physical non-negativity (>= 0.0) and strict non-crossing (q10 <= q50 <= q90)
         stacked = np.column_stack([raw_lo, raw_mid, raw_hi])
@@ -450,7 +454,7 @@ class ConformalQuantileCalibrator:
         q_mid = self.quantiles[1]
         model_mid = self.models[q_mid]
         X = prep[self.feature_cols]
-        contrib = model_mid.predict(X, pred_contrib=True)
+        contrib = np.asarray(model_mid.predict(X, pred_contrib=True), dtype="float64")
 
         shap_cols = [*self.feature_cols, "base_value"]
         shap_df = pd.DataFrame(contrib, columns=shap_cols, index=df.index)
