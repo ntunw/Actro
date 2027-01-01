@@ -7,36 +7,32 @@ on:
     branches: [main]
 
 jobs:
-  test:
+  backend:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
-
-      - name: Install system OpenMP runtime for LightGBM
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgomp1
-
-      - name: Install Python dependencies and quality tools
-        run: |
+      - run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install ruff mypy
+          pip install -r backend/requirements.txt
+      - run: ruff check backend
+      - run: mypy backend
+      - run: pytest backend/tests
 
-      - name: Run ruff lint and security checks
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - working-directory: frontend
         run: |
-          ruff check .
-          ruff check --select E,F,W,B,S --ignore E501 --exclude tests .
-
-      - name: Run mypy static type checks
-        run: mypy --ignore-missing-imports app.py src tests
-
-      - name: Run unit, anti-leakage, and Streamlit AppTest suite
-        run: pytest -v
+          npm ci
+          npx tsc --noEmit
+          npm run build

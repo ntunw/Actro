@@ -1,18 +1,31 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hanoi-inverse-pde"
+version = "1.0.0"
+description = "Hanoi Urban Air Quality — Inverse Advection-Diffusion PDE Engine"
+requires-python = ">=3.11"
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["tests"]
+testpaths = ["backend/tests"]
+addopts = "-q --tb=short"
 
 [tool.ruff]
 target-version = "py312"
-line-length = 120
+line-length = 110
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "PIE", "RUF", "S"]
-ignore = ["E501", "RUF001"]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "PIE", "S"]
+ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*.py" = ["S101"]
+"backend/tests/*.py" = ["S101"]
 
 [tool.mypy]
 python_version = "3.12"
 ignore_missing_imports = true
+warn_unused_ignores = true
+disallow_untyped_defs = true
