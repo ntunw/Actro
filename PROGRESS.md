@@ -1,9 +1,9 @@
 # PROGRESS — Hanoi Urban Air Quality: Inverse Advection–Diffusion PDE Engine
 
 ## NEXT_EXACT_STEP
-- **Phase:** PHASE 4 (Apple-Grade UI/UX Frontend — HIG Craft)
-- **Files to implement:** `frontend/package.json` (Tailwind CSS v4, MapLibre GL, Deck.gl 2D layers, Recharts, Lucide, Framer Motion), `frontend/src/types/api.ts`, `frontend/src/lib/api.ts`, `frontend/src/lib/colors.ts`, `frontend/src/components/HanoiMap.tsx`, `frontend/src/components/TopBar.tsx`, `frontend/src/components/InspectorSheet.tsx`, `frontend/src/components/TimelinePill.tsx`, `frontend/src/components/ValidationModal.tsx`, `frontend/src/App.tsx`.
-- **Next Command:** `cd frontend && npx tsc --noEmit && npm run build`
+- **Phase:** PHASE 5 (Full-Stack Integration & Automated Visual QA)
+- **Files to implement:** `scripts/qa_verify.mjs` (Playwright multi-viewport QA at `1440x900` & `1280x800`, 0 console/page/network errors, DOM overlap & clipping checks, 6 screenshots in `artifacts/qa/`).
+- **Next Command:** Launch FastAPI + Vite preview, run `node scripts/qa_verify.mjs`, inspect screenshots, tear down servers.
 
 ---
 
@@ -15,8 +15,8 @@
 | **PHASE 1** | Real Hanoi Meteorological & AQ Pipeline | `VERIFIED` | Gate 1 passed (`360h x 18 stations`, `80 KB` Parquet, real Open-Meteo wind/PBLH, `3/3` tests) |
 | **PHASE 2** | Core Physics Engine (PDE, Adjoint, FIM, 3-Tier Validation) | `VERIFIED` | Gate 2 passed (`10/10` tests, `0` ruff/mypy errors, all physics & SLO gates met) |
 | **PHASE 3** | FastAPI Service & Precomputed Warm Cache | `VERIFIED` | Gate 3 passed (`16/16` tests, all endpoints `< 10ms`, warm start `335ms`, strict finite JSON & HTTP 422) |
-| **PHASE 4** | Apple-Grade UI/UX Frontend (HIG) | `IN_PROGRESS` | Pending Gate 4 |
-| **PHASE 5** | Full-Stack Integration & Headless Visual QA | `TODO` | Pending Gate 5 |
+| **PHASE 4** | Apple-Grade UI/UX Frontend (HIG) | `VERIFIED` | Gate 4 passed (`tsc --noEmit` 0 errors, `vite build` clean) |
+| **PHASE 5** | Full-Stack Integration & Headless Visual QA | `IN_PROGRESS` | Pending Gate 5 |
 | **PHASE 6** | Ruthless 20-Year Judge Audit & Remediation | `TODO` | Pending Audit |
 
 ---
@@ -39,16 +39,10 @@
 
 ## Execution Log
 
-### PHASE 0 — VERIFIED (`6661a67`)
-- Archived legacy repo (`Air Sensor Control System`) at local git tag `archive/legacy-air-sensor-control` (`cc79684`).
-- Replaced repository with clean `backend/` + `frontend/` + `data/` + `artifacts/qa/` monorepo.
+### PHASE 0–3 — VERIFIED (`6661a67`, `6f0f07a`, `64aa091`, `70f0072`)
+- Monorepo scaffold, real Open-Meteo meteorology + Hanoi snapshot, Upwind M-matrix PDE + Adjoint convex solver + Fisher placement + 3-tier validation, FastAPI warm-cached service (`16/16` backend tests).
 
-### PHASE 1 — VERIFIED (`6f0f07a`)
-- Built UTM 48N 40×40 grid, Upwind M-matrix SuperLU operator, 4-rule QC, Open-Meteo real meteorology ingestion, and `data/hanoi_snapshot.parquet` (`80 KB`).
-
-### PHASE 2 — VERIFIED (`64aa091`)
-- Built Adjoint convex `L-BFGS-B` solver, Bayesian Fisher D-Optimal sensor optimizer, and 3-tier scientific validation (`10/10` tests).
-
-### PHASE 3 — VERIFIED
-- Built `backend/api/schemas.py` (strict Pydantic v2 + finite-float validation), `backend/api/service.py` (deterministic warm disk cache + linear PDE local/bg decomposition + Wind-Aware Site Audit + nested Fisher `K=1..15` lookup), `backend/api/main.py` (CORS, lifespan warm cache, safe exception handler, 6 endpoints), and `backend/tests/test_api.py`.
-- Verified (all exit `0`): `ruff check backend`, `mypy backend` (`21` files), `pytest -q --tb=short backend/tests` (`16 passed`).
+### PHASE 4 — VERIFIED
+- Crafted full-bleed Apple HIG interface in `frontend/` using Vite + React 18 + strict TypeScript + Tailwind CSS v4 + MapLibre GL + Deck.gl (2D layers only) + Recharts + Lucide + Framer Motion.
+- Built `HanoiMap.tsx`, `TopBar.tsx`, `InspectorSheet.tsx` (Overview, Wind-Aware Site Audit, Fisher Sensor controls), `TimelinePill.tsx`, `ValidationModal.tsx`, and `App.tsx` with `AbortController` request cancellation and client-side hourly caching.
+- Verified: `npm --prefix frontend run typecheck && npm --prefix frontend run build` -> exit `0`.
