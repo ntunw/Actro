@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
 import pytest
@@ -69,16 +70,18 @@ def test_sensor_status_enum_members() -> None:
 
 def test_station_meta_validation_success() -> None:
     """Verify StationMeta accepts valid metadata and strips surrounding whitespace."""
-    ref_station = StationMeta(
-        location_id=2178,
-        sensor_id=3917,
-        name="  Hanoi Reference Monitor  ",
-        station_type="REFERENCE",
-        is_mobile=False,
-        lat=21.0285,
-        lon=105.8542,
-        first_utc="2023-01-01T00:00:00Z",
-        last_utc="2024-01-01T00:00:00Z",
+    ref_station = StationMeta.model_validate(
+        {
+            "location_id": 2178,
+            "sensor_id": 3917,
+            "name": "  Hanoi Reference Monitor  ",
+            "station_type": "REFERENCE",
+            "is_mobile": False,
+            "lat": 21.0285,
+            "lon": 105.8542,
+            "first_utc": "2023-01-01T00:00:00Z",
+            "last_utc": "2024-01-01T00:00:00Z",
+        }
     )
     assert ref_station.station_type == "REFERENCE"
     assert ref_station.name == "Hanoi Reference Monitor"
@@ -259,25 +262,27 @@ def test_silver_utc_timezone_contract() -> None:
     non_utc_dt = datetime(2026, 2, 1, 12, 0, tzinfo=bangkok_tz)
     utc_dt = datetime(2026, 2, 1, 12, 0, tzinfo=UTC)
 
-    base_kwargs = {
-        "sensor_id": 14581375,
-        "location_id": 6123215,
-        "station_name": " Dragon ",
-        "station_type": "LOW_COST",
-        "lat": 20.9933,
-        "lon": 105.9441,
-        "cohort": "cohort_active_2025_2026",
-        "pm25_raw": 42.0,
-        "is_pm25_out_of_range": False,
-    }
+    def _build_record(timestamp_utc: datetime) -> SilverHourlyRecord:
+        return SilverHourlyRecord(
+            timestamp_utc=timestamp_utc,
+            sensor_id=14581375,
+            location_id=6123215,
+            station_name=" Dragon ",
+            station_type="LOW_COST",
+            lat=20.9933,
+            lon=105.9441,
+            cohort="cohort_active_2025_2026",
+            pm25_raw=42.0,
+            is_pm25_out_of_range=False,
+        )
 
     with pytest.raises(ValidationError):
-        SilverHourlyRecord(timestamp_utc=naive_dt, **base_kwargs)
+        _build_record(naive_dt)
 
     with pytest.raises(ValidationError):
-        SilverHourlyRecord(timestamp_utc=non_utc_dt, **base_kwargs)
+        _build_record(non_utc_dt)
 
-    valid_rec = SilverHourlyRecord(timestamp_utc=utc_dt, **base_kwargs)
+    valid_rec = _build_record(utc_dt)
     assert valid_rec.timestamp_utc.tzinfo == UTC
     assert valid_rec.station_name == "Dragon"
 
@@ -388,7 +393,15 @@ def test_haversine_antipodal_and_backoff_retry_and_epoch_cap(monkeypatch: pytest
             return _DummyResp(200)
 
     sess = _DummySession()
-    resp = _request_with_backoff(sess, "https://example.com", {}, None, timeout=5, max_retries=2, backoff_base=1.0)
+    resp = _request_with_backoff(
+        cast(req.Session, sess),
+        "https://example.com",
+        {},
+        None,
+        timeout=5,
+        max_retries=2,
+        backoff_base=1.0,
+    )
     assert resp.status_code == 200
     assert sess.calls == 2
     assert len(sleeps) == 1

@@ -6,7 +6,7 @@ import os
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pandas as pd
 import requests
@@ -184,7 +184,7 @@ def audit_hanoi_openaq_stations(config_path: str | Path = "config.yaml") -> pd.D
                     continue
 
                 is_monitor = bool(loc.get("isMonitor", False))
-                station_type = "REFERENCE" if is_monitor else "LOW_COST"
+                station_type: Literal["REFERENCE", "LOW_COST"] = "REFERENCE" if is_monitor else "LOW_COST"
                 is_mobile = bool(loc.get("isMobile", False))
                 loc_first_utc = _extract_utc_timestamp(loc.get("datetimeFirst"))
                 loc_last_utc = _extract_utc_timestamp(loc.get("datetimeLast"))
@@ -202,16 +202,18 @@ def audit_hanoi_openaq_stations(config_path: str | Path = "config.yaml") -> pd.D
                         _extract_utc_timestamp(sensor.get("datetimeLast")) or loc_last_utc
                     )
 
-                    station = StationMeta(
-                        location_id=loc["id"],
-                        sensor_id=sensor["id"],
-                        name=loc.get("name") or f"location_{loc['id']}",
-                        station_type=station_type,
-                        is_mobile=is_mobile,
-                        lat=lat,
-                        lon=lon,
-                        first_utc=sensor_first_utc,
-                        last_utc=sensor_last_utc,
+                    station = StationMeta.model_validate(
+                        {
+                            "location_id": loc["id"],
+                            "sensor_id": sensor["id"],
+                            "name": loc.get("name") or f"location_{loc['id']}",
+                            "station_type": station_type,
+                            "is_mobile": is_mobile,
+                            "lat": lat,
+                            "lon": lon,
+                            "first_utc": sensor_first_utc,
+                            "last_utc": sensor_last_utc,
+                        }
                     )
                     validated_rows.append(station.model_dump())
 
