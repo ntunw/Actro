@@ -57,6 +57,7 @@ class SensorOptimizationResult:
     recommendations: list[RecommendedSensor]
     fisher_gain_curve: list[dict[str, float]]
     posterior_std_map: np.ndarray  # shape (N,), sqrt(diag(Sigma_post))
+    per_step_std_maps: list[np.ndarray]  # k=0..budget_k posterior std maps
 
 
 def select_representative_wind_hours(
@@ -208,6 +209,9 @@ def optimize_sensor_placement(
     ]
     cumulative_logdet = 0.0
     current_trace = baseline_trace
+    per_step_std_maps: list[np.ndarray] = [
+        np.sqrt(np.maximum(np.diag(sigma_post), 0.0)).copy()
+    ]
 
     for step in range(1, budget_k + 1):
         best_c = -1
@@ -242,6 +246,7 @@ def optimize_sensor_placement(
         current_trace = max(1e-9, current_trace - trace_drop)
         cumulative_logdet += best_gain
         reduction_pct = 100.0 * max(0.0, (baseline_trace - current_trace) / max(baseline_trace, 1e-12))
+        per_step_std_maps.append(np.sqrt(np.maximum(np.diag(sigma_post), 0.0)).copy())
 
         # Rank-T update of V_all for all remaining candidates: V_m <- V_m - (G_m W^T) W
         gw = np.einsum("ctn,kn->ctk", g_cand, w_mat, optimize=True)
@@ -296,4 +301,5 @@ def optimize_sensor_placement(
         recommendations=recommendations,
         fisher_gain_curve=gain_curve,
         posterior_std_map=posterior_std,
+        per_step_std_maps=per_step_std_maps,
     )
