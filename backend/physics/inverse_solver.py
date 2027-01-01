@@ -344,21 +344,20 @@ def solve_inverse_emissions(
     eff_bg = float(alpha_bg_smooth)
 
     # 3. Smart feasible initialization: estimate hourly background from 25th percentile of obs
+    # Start sparse emission field s at 0.0 so unobserved cells stay cleanly zero.
     c_bg_init = np.array(
         [max(5.0, float(np.percentile(sl.y_obs, 25))) for sl in slices],
         dtype=np.float64,
     )
-    s_init = np.full(n_cells, 0.1, dtype=np.float64)
+    s_init = np.zeros(n_cells, dtype=np.float64)
     x0 = np.concatenate([s_init, c_bg_init])
 
-    # Pre-stack weighted matrices for vectorized fast objective/gradient evaluations
+    # Pre-stack weighted matrices with C-contiguous transpose for fast BLAS matvecs
     weights = np.array([sl.weight for sl in slices], dtype=np.float64)
     y_list = [sl.y_obs for sl in slices]
 
-    # Precompute normal-equation blocks for ultra-fast matrix-vector products inside L-BFGS-B:
-    # sum_t w_t || G_t s + c_bg[t] g_bg_t - y_t ||^2
-    # Direct evaluation over slices is already ~0.5 ms per iteration for T=72, M=18, N=1600!
-    g_stack = np.vstack(g_tilde_list)  # (M_total, N)
+    g_stack = np.ascontiguousarray(np.vstack(g_tilde_list), dtype=np.float64)  # (M_total, N)
+    g_stack_t = np.ascontiguousarray(g_stack.T, dtype=np.float64)  # (N, M_total)
     y_stack = np.concatenate(y_list)  # (M_total,)
     row_slices: list[tuple[int, int]] = []
     w_row = np.empty(len(y_stack), dtype=np.float64)
@@ -392,7 +391,7 @@ def solve_inverse_emissions(
 
         # Analytical gradient wrt s via stacked Adjoint sensitivities: G^T (w * r)
         ls_vec = np.asarray(laplacian @ s, dtype=np.float64)
-        grad_s = (g_stack.T @ w_resid) + eff_l1 + eff_smooth * ls_vec
+        grad_s = (g_stack_t @ w_resid) + eff_l1 + eff_smooth * ls_vec
 
         # Analytical gradient wrt c_bg
         grad_bg = np.empty(n_hours, dtype=np.float64)
@@ -446,7 +445,7 @@ def solve_inverse_emissions(
         jac=True,
         bounds=bounds,
         callback=callback,
-        options={"maxiter": max_iter, "ftol": 1e-11, "gtol": 1e-7},
+        options={"maxiter": max_iter, "ftol": 1e-9, "gtol": 1e-5},
     )
 
     x_opt = np.maximum(np.asarray(res.x, dtype=np.float64), 0.0)
