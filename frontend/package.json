@@ -12,7 +12,7 @@
   "dependencies": {
     "@deck.gl/core": "^10.0.0",
     "@deck.gl/layers": "^10.0.0",
-    "@deck.gl/mapbox": "^10.0.0",
+    "@deck.gl/maplibre": "^10.0.0",
     "@tailwindcss/vite": "^4.3.5",
     "framer-motion": "^15.1.0",
     "lucide-react": "^1.98.0",

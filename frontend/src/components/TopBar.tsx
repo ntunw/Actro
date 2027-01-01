@@ -52,7 +52,7 @@ export function TopBar({
               type="button"
               data-qa={`mode-${item.id}`}
               onClick={() => onModeChange(item.id)}
-              className={`relative flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium whitespace-nowrap transition-colors ${
+              className={`relative flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium whitespace-nowrap transition-colors ${
                 active
                   ? darkMode
                     ? "text-white"

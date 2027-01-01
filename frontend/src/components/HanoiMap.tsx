@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
-import { MapboxOverlay } from "@deck.gl/mapbox";
+import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+import { MapLibreOverlay } from "@deck.gl/maplibre";
 import { PathLayer, PolygonLayer, ScatterplotLayer, TextLayer } from "@deck.gl/layers";
 import type { Layer } from "@deck.gl/core";
 
@@ -14,6 +15,8 @@ import type {
   ViewMode,
 } from "../types/api";
 import { emissionToRgba, pm25ToRgba, uncertaintyToRgba } from "../lib/colors";
+
+maplibregl.setWorkerUrl(maplibreWorkerUrl);
 
 const LIGHT_STYLE = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
 const DARK_STYLE = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
@@ -69,7 +72,7 @@ export function HanoiMap({
 }: HanoiMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const overlayRef = useRef<MapboxOverlay | null>(null);
+  const overlayRef = useRef<MapLibreOverlay | null>(null);
   const onMapClickRef = useRef(onMapClick);
   const styleRef = useRef<boolean>(darkMode);
 
@@ -116,7 +119,7 @@ export function HanoiMap({
       }
     });
 
-    const overlay = new MapboxOverlay({
+    const overlay = new MapLibreOverlay({
       interleaved: false,
       layers: [],
     });
